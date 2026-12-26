@@ -3,7 +3,8 @@
 
 function mountPlayer(box, app, opt = {}) {
   let ac, round = 0;
-  const key = opt.edit ? null : 'knobelwerk-text-' + (app.id || app.type + '-' + app.title); let notes = {}; try { notes = JSON.parse(key && localStorage.getItem(key)) || {}; } catch { }
+  const key = opt.edit ? null : (opt.parent ? opt.parent + '/' : '') + appKey(app); let notes = key ? Notes.get(key) : {};
+  const save = () => { if (key) Notes.set(key, notes); };
   const start = () => {
     ac?.abort(); stopSound(); ac = new AbortController(); const mine = ++round;
     const type = TYPES[app.type], stage = h('div.stage', { class: 't-' + app.type }), result = h('div.result', { role: 'status', 'aria-live': 'polite' }), actions = h('div.actions');
@@ -14,12 +15,12 @@ function mountPlayer(box, app, opt = {}) {
       after: (ms, f) => { const i = setTimeout(f, ms); ctx.signal.addEventListener('abort', () => clearTimeout(i)); },
       /** Knopf „Lösung prüfen“. fn liefert {ok, total}. */
       check: (fn, label = 'Lösung prüfen') => { actions.prepend(h('button.btn.main', { type: 'button', onclick: () => ctx.done(fn()) }, label)); },
-      edit: opt.edit,
+      edit: opt.edit, key,
       /** Inhalt vollständig angesehen: zählt als erledigt, ohne Ergebnisanzeige. */
       seen: () => { if (mine === round) opt.onDone?.({ ok: 1, total: 1 }); },
-      kept: k => notes[k], keep: (k, v) => { notes[k] = v; try { if (key) localStorage.setItem(key, JSON.stringify(notes)); } catch { } },
+      kept: k => notes[k], keep: (k, v) => { notes[k] = v; save(); },
       /** Textfeld, dessen Inhalt in diesem Browser erhalten bleibt. */
-      writer: (k, props) => { const t = h('textarea.in', { ...props, value: notes[k] || '' }); t.addEventListener('input', () => { notes[k] = t.value; try { if (key) localStorage.setItem(key, JSON.stringify(notes)); } catch { } }); return t; },
+      writer: (k, props) => { const t = h('textarea.in', { ...props, value: notes[k] || '' }); t.addEventListener('input', () => { notes[k] = t.value; save(); }); return t; },
       clear: () => { if (result.firstChild) fill(result); },
       done: r => {
         if (mine !== round) return; const all = r.ok >= r.total, n = Math.max(1, r.total);
@@ -32,7 +33,7 @@ function mountPlayer(box, app, opt = {}) {
     };
     const hint = app.hint && h('p.hint', { hidden: true }, app.hint);
     fill(actions, hint && h('button.btn', { type: 'button', onclick: e => { hint.hidden = !hint.hidden; e.target.textContent = hint.hidden ? 'Tipp zeigen' : 'Tipp ausblenden'; } }, 'Tipp zeigen'),
-      type.keeps ? h('button.btn', { type: 'button', onclick: () => { if (!confirm('Alle Eingaben in dieser Übung löschen?')) return; notes = {}; try { if (key) localStorage.removeItem(key); } catch { } start(); } }, 'Eingaben löschen') : !type.info && h('button.btn', { type: 'button', onclick: start }, 'Neu starten'),
+      type.keeps ? h('button.btn', { type: 'button', onclick: () => { if (!confirm('Alle Eingaben in dieser Übung löschen?')) return; notes = {}; if (key) Notes.remove(key); start(); } }, 'Eingaben löschen') : !type.info && h('button.btn', { type: 'button', onclick: start }, 'Neu starten'),
       document.fullscreenEnabled && !opt.inner && h('button.btn', { type: 'button', onclick: () => document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen() }, 'Vollbild'));
     box.classList.add('player'); box.classList.toggle('inner', !!opt.inner);
     fill(box, h('div.p-head', h(opt.h || 'h1', app.title), app.task && h('p', app.task)), stage, result, hint, actions);
