@@ -1,0 +1,110 @@
+'use strict';
+/* Seiten und Navigation */
+const main = document.getElementById('main'); let leave = null, lastHash = location.hash, routeNo = 0;
+const NAV = [['#/entdecken', 'Übungen entdecken'], ['#/neu', 'Übung erstellen'], ['#/sammlungen', 'Sammlungen'], ['#/meine', 'Meine Übungen']];
+const logo = () => h('a.logo', { href: '#/' }, h('span.mark', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), 'Knobelwerk');
+const allApps = () => [...Object.values(Store.apps).sort((a, b) => b.updated - a.updated), ...SAMPLES];
+const search = (q = '') => { const i = h('input.in', { type: 'search', placeholder: 'Übungen suchen', 'aria-label': 'Übungen suchen', value: q }); return h('form.search', { role: 'search', onsubmit: e => { e.preventDefault(); location.hash = '#/entdecken?q=' + encodeURIComponent(i.value); } }, i, h('button.btn.main', { type: 'submit' }, 'Suchen')); };
+
+function chrome(path) {
+  const isOn = u => path === u.slice(1) || path.startsWith(u.slice(1) + '/') || path.startsWith(u.slice(1) + '?');
+  fill(document.getElementById('top'), h('header.top', h('div.wrap', logo(), h('nav', { 'aria-label': 'Hauptmenü' }, NAV.map(([u, t]) => h('a', { href: u, 'aria-current': isOn(u) ? 'page' : null }, t))))));
+  fill(document.getElementById('foot'), h('footer.foot', h('div.wrap', h('p', 'Deine Übungen liegen nur in diesem Browser. Es gibt kein Konto, keine Werbung und kein Tracking.'), h('a', { href: '#/hilfe' }, 'Hilfe und Datenschutz'))));
+}
+const appRow = a => h('a.app-row', { href: '#/app/' + a.id }, pic(a.type), h('span.a-main', h('strong', a.title), h('span', a.task || TYPES[a.type].desc)), h('span.a-meta', h('span', TYPES[a.type].name), a.subject && h('span', a.subject), a.level && h('span', a.level)), Store.done[a.id] && h('span.a-done', 'Erledigt'));
+
+/* ---------- Startseite mit Stäbchenaufgabe ---------- */
+function rodGame() {
+  const lens = [7, 2, 5, 4, 1, 8, 3, 6, 9]; let used = [], solved = new Set(); const slot = h('div.slot'), say = h('p.say', { 'aria-live': 'polite' }), pool = h('div.rods'), again = h('button.btn', { type: 'button', hidden: true, onclick: () => { used = []; draw(); pool.querySelector('button:not(:disabled)')?.focus(); } }, 'Noch eine Zehn legen');
+  const rod = (n, on) => h('button.rod', { type: 'button', style: { '--n': n, '--rod': ROD[n] }, class: n === 1 || n === 5 || n === 3 ? 'light' : '', 'aria-label': `Stab ${n}`, onclick: on }, h('span', String(n)));
+  const draw = note => { const sum = used.reduce((a, b) => a + b, 0); fill(slot, used.map(n => rod(n, () => { if (sum === 10) return; used = used.filter(x => x !== n); draw(); })));
+    fill(pool, lens.map(n => { const b = rod(n, () => { if (sum + n > 10) return draw(`Der Stab ${n} ist zu lang. Es fehlen nur noch ${10 - sum}.`); used.push(n); draw(); pool.querySelector('button:not(:disabled)')?.focus({ preventScroll: true }); }); if (used.includes(n)) { b.disabled = true; b.classList.add('taken'); } else if (sum === 10) b.disabled = true; return b; }));
+    if (sum === 10) { solved.add([...used].sort().join('+')); say.textContent = `${used.join(' + ')} = 10. ${solved.size > 1 ? `Schon ${solved.size} verschiedene Wege gefunden!` : 'Passt genau!'}`; again.hidden = false; slot.classList.add('full'); } else { again.hidden = true; slot.classList.remove('full'); say.textContent = note || (sum ? `${used.join(' + ')} = ${sum}. Es fehlen noch ${10 - sum}.` : 'Lege Stäbe aneinander, bis sie so lang sind wie die Zehn.'); } };
+  draw(); return h('div.rodgame', { role: 'group', 'aria-label': 'Aufgabe zum Ausprobieren' }, h('div.ten', { style: { '--rod': ROD[10] } }, h('span', '10')), slot, h('div.under', say, again), pool);
+}
+const toolGroups = () => GROUPS.map(g => h('section.tgroup', { style: { '--rod': g.color } }, h('h3', g.name), h('div.tools', Object.values(TYPES).filter(t => t.group === g.id).map(t => h('div.tool', h('a.tool-main', { href: '#/neu/' + t.id }, pic(t.id), h('strong', t.name), h('span', t.desc)), h('a.try', { href: '#/app/beispiel-' + t.id, 'aria-label': `Beispiel zu ${t.name} ansehen` }, 'Beispiel ansehen'))))));
+function home() {
+  fill(main, h('section.hero', h('div.wrap', h('div.hero-text', h('h1', 'Übungen, die man anfassen kann.'), h('p', 'Such dir eine Übung aus oder bau in wenigen Minuten eine eigene. Mit ' + Object.keys(TYPES).length + ' Werkzeugen, vom Lückentext bis zum 360-Grad-Rundgang.'), h('div.row', h('a.btn.main', { href: '#/neu' }, 'Übung erstellen'), h('a.btn', { href: '#/entdecken' }, 'Übungen entdecken'))), rodGame())),
+    h('section.wrap', h('h2', 'Womit möchtest du üben lassen?'), toolGroups()),
+    h('section.wrap', h('h2', 'Zum Ausprobieren'), h('div.app-list', ['race', 'climb', 'crossword', 'film', 'uncover'].map(t => appRow(findApp('beispiel-' + t)))), h('p', h('a', { href: '#/entdecken' }, 'Alle Übungen ansehen'))));
+}
+function discover(params) {
+  const st = { q: params.get('q') || '', s: params.get('fach') || '', l: params.get('stufe') || '', t: params.get('werkzeug') || '' }, out = h('div.app-list'), count = h('p.note', { 'aria-live': 'polite' });
+  const draw = () => { const words = st.q.toLowerCase().split(/\s+/).filter(Boolean), r = allApps().filter(a => (!st.s || a.subject === st.s) && (!st.l || a.level === st.l) && (!st.t || a.type === st.t) && words.every(w => `${a.title} ${a.task} ${a.subject} ${a.level} ${TYPES[a.type].name}`.toLowerCase().includes(w)));
+    count.textContent = r.length === 1 ? '1 Übung' : `${r.length} Übungen`; fill(out, r.length ? r.map(appRow) : h('p.empty', 'Dazu gibt es noch keine Übung. Entferne einen Filter oder ', h('a', { href: '#/neu' }, 'erstelle selbst eine'), '.')); };
+  const sel = (k, label, opts) => h('label', label, h('select.in', { onchange: e => { st[k] = e.target.value; draw(); } }, h('option', { value: '' }, 'Alle'), opts.map(([a, b]) => h('option', { value: a, selected: a === st[k] }, b))));
+  fill(main, h('div.wrap.page', h('h1', 'Übungen entdecken'), h('div.filters', h('label.grow', 'Suche', h('input.in', { type: 'search', value: st.q, placeholder: 'zum Beispiel Verben', oninput: e => { st.q = e.target.value; draw(); } })), sel('s', 'Fach', SUBJECTS.map(s => [s, s])), sel('l', 'Stufe', LEVELS.map(s => [s, s])), sel('t', 'Werkzeug', Object.values(TYPES).map(t => [t.id, t.name]))), count, out)); draw();
+}
+function chooser() {
+  const gs = toolGroups(), no = h('p.empty', { hidden: true }, 'Kein Werkzeug gefunden. Versuche ein anderes Wort.');
+  const filter = e => { const w = e.target.value.toLowerCase().split(/\s+/); let n = 0; gs.forEach(g => { let k = 0; g.querySelectorAll('.tool').forEach(t => { t.hidden = !w.every(x => t.textContent.toLowerCase().includes(x)); if (!t.hidden) k++; }); g.hidden = !k; n += k; }); no.hidden = n > 0; };
+  fill(main, h('div.wrap.page', h('h1', 'Übung erstellen'), h('p.lead', 'Wähle ein Werkzeug. Die Inhalte trägst du im nächsten Schritt ein und siehst dabei sofort die Vorschau.'), h('input.in.toolsearch', { type: 'search', placeholder: 'Werkzeug suchen, zum Beispiel Bild oder sprechen', 'aria-label': 'Werkzeug suchen', oninput: filter }), gs, no));
+}
+
+/* ---------- Teilen ---------- */
+const isLocal = () => location.protocol === 'file:' || /^(localhost|127\.|\[::1\])/.test(location.hostname);
+async function shareDialog(title, payload, file) {
+  const code = await pack(payload), base = location.href.split('#')[0], url = base + '#/t/' + code, long = url.length > 8000, qr = url.length <= 1500 ? qrCanvas(url) : null; const d = h('dialog.dialog');
+  const copy = (label, text) => h('button.btn', { type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(text); toast('Kopiert'); } catch { toast('Kopieren nicht möglich. Markiere den Text und kopiere ihn selbst.'); } } }, label);
+  const embed = `<iframe src="${base}#/e/${code}" width="100%" height="600" style="border:0" allowfullscreen title="${title.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')}"></iframe>`;
+  fill(d, h('h2', `„${title}“ teilen`), isLocal() && h('p.warn', 'Knobelwerk läuft gerade nur auf diesem Computer. Link, QR-Code und Einbettung funktionieren für andere erst, wenn der Ordner auf einem Webserver liegt. Als Datei kannst du die Übung sofort weitergeben.'),
+    long ? h('p', 'Diese Übung enthält Bilder oder Töne und ist für einen Link zu groß. Gib sie als Datei weiter.') : [h('label', 'Link', h('textarea.in', { rows: 3, readonly: true, onfocus: e => e.target.select() }, url)), copy('Link kopieren', url), qr ? h('div.qrbox', qr) : h('p.note', 'Für einen gut lesbaren QR-Code ist der Inhalt zu umfangreich.'), h('label', 'Code zum Einbetten in eine Webseite oder Lernplattform', h('textarea.in', { rows: 3, readonly: true, onfocus: e => e.target.select() }, embed)), copy('Code kopieren', embed)],
+    h('div.row.end', h('button.btn', { type: 'button', onclick: () => download(fileName(title) + '.json', JSON.stringify(file)) }, 'Als Datei speichern'), h('button.btn.main', { type: 'button', onclick: () => d.close() }, 'Fertig')));
+  d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal();
+}
+const appFile = a => ({ knobelwerk: 1, apps: [slim(a)] }), colPack = c => { const as = c.apps.map(findApp).filter(Boolean); return { c: { title: c.title, desc: c.desc }, a: as.map(slim) }; };
+
+function appView(a, o = {}) {
+  const box = h('div'), own = !!Store.apps[a.id]; const p = mountPlayer(box, a, { onDone: async r => { if (a.id && r.ok >= r.total) { try { await Store.put('done', a.id, Date.now()); } catch { } o.solved?.(); } } });
+  if (o.embed) { fill(main, h('div.embed', box)); return p.stop; }
+  const copy = () => { const c = { ...clone(slim(a)), title: a.title + (o.shared ? '' : ' (Kopie)') }; go(() => editorView(main, c, true)); };
+  fill(main, h('div.wrap.page', o.before, box, h('div.under-app', h('p', [TYPES[a.type].name, a.subject, a.level].filter(Boolean).join(', ')), h('div.row', own && h('a.btn', { href: '#/bearbeiten/' + a.id }, 'Bearbeiten'), h('button.btn', { type: 'button', onclick: () => shareDialog(a.title, slim(a), appFile(a)) }, 'Teilen'),
+    o.shared && h('button.btn', { type: 'button', onclick: async () => { const id = uid(); await Store.put('apps', id, { ...slim(a), id, created: Date.now(), updated: Date.now() }); toast('In „Meine Übungen“ gespeichert'); location.hash = '#/app/' + id; } }, 'In meine Übungen übernehmen'), h('button.btn', { type: 'button', onclick: copy }, 'Als Vorlage verwenden'))), o.after)); return p.stop;
+}
+function go(fn) { leave?.(); leave = fn() || null; window.scrollTo(0, 0); }
+
+/* ---------- Sammlungen ---------- */
+function colsView() { const cs = [...Object.values(Store.cols), ...SAMPLE_COLS]; fill(main, h('div.wrap.page', h('div.headline', h('h1', 'Sammlungen'), h('a.btn.main', { href: '#/sammlung-neu' }, 'Sammlung erstellen')), h('p.lead', 'Eine Sammlung fasst mehrere Übungen zu einem Lernweg zusammen.'), h('div.col-list', cs.map(c => { const as = c.apps.map(findApp).filter(Boolean), done = as.filter(a => Store.done[a.id]).length; return h('a.col', { href: '#/sammlung/' + c.id }, h('strong', c.title), h('span', c.desc), progress(as.length, done), h('span', `${done} von ${as.length} erledigt`)); })))); }
+const progress = (n, done, cur = -1) => h('span.score.small', { 'aria-hidden': 'true' }, Array.from({ length: Math.max(1, n) }, (_, i) => h('i', { class: (i < done ? 'hit' : '') + (i === cur ? ' cur' : '') })));
+function colView(c, apps, idx, link, extra) {
+  if (!apps.length) return fill(main, h('div.wrap.page', h('h1', c.title), h('p.empty', 'Diese Sammlung enthält keine Übungen mehr.'), extra)); idx = Math.min(apps.length - 1, Math.max(0, idx || 0)); const key = a => a.id || 'geteilt-' + a.title, solved = a => Store.done[key(a)];
+  const tabs = h('ol.path'), draw = () => fill(tabs, apps.map((a, i) => h('li', h('a', { href: link(i), 'aria-current': i === idx ? 'step' : null, class: solved(a) ? 'done' : '' }, h('b', String(i + 1)), a.title, solved(a) && h('span.a-done', 'Erledigt'))))); draw();
+  return appView({ ...apps[idx], id: key(apps[idx]) }, { solved: draw, shared: !apps[idx].id, before: h('div.col-head', h('h1.small', c.title), c.desc && h('p', c.desc), tabs), after: h('div.row.end', idx > 0 && h('a.btn', { href: link(idx - 1) }, 'Vorherige Übung'), idx < apps.length - 1 && h('a.btn.main', { href: link(idx + 1) }, 'Nächste Übung'), extra) });
+}
+function colEditor(c) {
+  c = clone(c); const list = h('div'), pool = h('div.pick'), msg = h('p.formerr', { role: 'alert' }); let q = '';
+  const draw = () => { const mv = (i, d) => { c.apps.splice(i + d, 0, c.apps.splice(i, 1)[0]); dirty = true; draw(); };
+    fill(list, c.apps.length ? h('ol.sort', c.apps.map((id, i) => { const a = findApp(id); return a && h('li', h('span.no', String(i + 1)), h('span.card.flat', a.title), h('span.updown', h('button.btn.mini', { type: 'button', disabled: !i, 'aria-label': 'Nach oben', onclick: () => mv(i, -1) }, '▲'), h('button.btn.mini', { type: 'button', disabled: i === c.apps.length - 1, 'aria-label': 'Nach unten', onclick: () => mv(i, 1) }, '▼'), h('button.btn.mini', { type: 'button', onclick: () => { c.apps.splice(i, 1); dirty = true; draw(); } }, 'Entfernen'))); })) : h('p.empty', 'Füge unten Übungen hinzu.'));
+    fill(pool, allApps().filter(a => !c.apps.includes(a.id) && a.title.toLowerCase().includes(q)).map(a => h('button', { type: 'button', onclick: () => { c.apps.push(a.id); dirty = true; draw(); } }, pic(a.type), h('span', h('strong', a.title), h('small', TYPES[a.type].name)), h('b', 'Hinzufügen')))); };
+  c.apps = c.apps.filter(findApp); draw(); const ch = () => dirty = true;
+  fill(main, h('form.wrap.page.editor', { onsubmit: async e => { e.preventDefault(); if (!squash(c.title)) return msg.textContent = 'Gib der Sammlung einen Titel.'; if (!c.apps.length) return msg.textContent = 'Füge mindestens eine Übung hinzu.'; c.id ??= uid(); try { await Store.put('cols', c.id, c); } catch { return msg.textContent = 'Speichern hat nicht geklappt.'; } dirty = false; toast('Gespeichert'); location.hash = '#/sammlung/' + c.id; } }, h('h1', c.id ? 'Sammlung bearbeiten' : 'Sammlung erstellen'), fieldUI({ k: 'title', type: 'text', label: 'Titel' }, c, c, ch), fieldUI({ k: 'desc', type: 'text', label: 'Beschreibung' }, c, c, ch), h('h2', 'Übungen in der Sammlung'), list, h('h2', 'Übung hinzufügen'), h('input.in', { type: 'search', 'aria-label': 'Übungen filtern', placeholder: 'Übungen filtern', oninput: e => { q = e.target.value.toLowerCase(); draw(); } }), pool, h('div.savebar', h('button.btn.main', { type: 'submit' }, 'Sammlung speichern'), h('a.btn', { href: '#/sammlungen' }, 'Abbrechen'), msg))); return () => { dirty = false; };
+}
+
+/* ---------- Meine Übungen ---------- */
+function mine() {
+  const as = Object.values(Store.apps).sort((a, b) => b.updated - a.updated), cs = Object.values(Store.cols);
+  const del = (s, x) => h('button.btn', { type: 'button', onclick: async () => { if (!confirm(`„${x.title}“ endgültig löschen? Das lässt sich nicht rückgängig machen.`)) return; await Store.put(s, x.id, undefined); toast('Gelöscht'); mine(); } }, 'Löschen');
+  const imp = fileBtn('Datei einlesen', '.json,application/json', f => f.text(), async t => { let j; try { j = JSON.parse(t); } catch { return toast('Das ist keine Knobelwerk-Datei.'); } let n = 0, bad = 0; const map = {}; for (const a of Array.isArray(j.apps) ? j.apps : []) try { const id = uid(); await Store.put('apps', id, { ...checkApp(a), id, created: Date.now(), updated: Date.now() }); if (a.id) map[a.id] = id; n++; } catch (e) { console.warn(e); bad++; }
+    for (const c of Array.isArray(j.cols) ? j.cols : []) { const apps = (Array.isArray(c.apps) ? c.apps : []).map(i => map[i] || (SAMPLES.some(s => s.id === i) ? i : null)).filter(Boolean); if (apps.length) { const id = uid(); await Store.put('cols', id, { id, title: String(c.title || 'Sammlung'), desc: String(c.desc || ''), apps }); } } toast(n ? `${n} ${n === 1 ? 'Übung' : 'Übungen'} eingelesen${bad ? `, ${bad} fehlerhaft` : ''}` : 'Die Datei enthält keine lesbaren Übungen.'); mine(); });
+  fill(main, h('div.wrap.page', h('div.headline', h('h1', 'Meine Übungen'), h('a.btn.main', { href: '#/neu' }, 'Übung erstellen')), Store.broken && h('p.warn', 'Dieser Browser erlaubt gerade kein Speichern. Verlasse den privaten Modus, damit Übungen erhalten bleiben.'),
+    as.length ? h('div.app-list', as.map(a => h('div.own', appRow(a), h('div.row', h('a.btn', { href: '#/bearbeiten/' + a.id }, 'Bearbeiten'), h('button.btn', { type: 'button', onclick: () => shareDialog(a.title, slim(a), appFile(a)) }, 'Teilen'), del('apps', a))))) : h('p.empty', 'Hier erscheinen deine eigenen Übungen. ', h('a', { href: '#/neu' }, 'Erstelle die erste'), ' oder lies eine Datei ein.'),
+    cs.length > 0 && [h('h2', 'Meine Sammlungen'), h('div.app-list', cs.map(c => h('div.own', h('a.app-row', { href: '#/sammlung/' + c.id }, h('span.a-main', h('strong', c.title), h('span', c.desc))), h('div.row', h('a.btn', { href: '#/sammlung-bearbeiten/' + c.id }, 'Bearbeiten'), del('cols', c)))))],
+    h('h2', 'Sichern und übertragen'), h('p', 'Alles liegt nur in diesem Browser. Speichere ab und zu eine Sicherung, vor allem bevor du Browserdaten löschst oder das Gerät wechselst.'), h('div.row', h('button.btn', { type: 'button', disabled: !as.length && !cs.length, onclick: () => download('knobelwerk-sicherung.json', JSON.stringify({ knobelwerk: 1, apps: as, cols: cs })) }, 'Sicherung speichern'), imp)));
+}
+const helpPage = () => fill(main, h('div.wrap.page.prose', h('h1', 'Hilfe und Datenschutz'), h('h2', 'Karten bewegen'), h('p', 'Karten kannst du ziehen. Oder du tippst erst die Karte an und dann das Ziel. Mit der Tastatur geht es über Tabulator und Eingabetaste.'), h('h2', 'Bild, Ton und Vorlesen'), h('p', 'Fast jedes Feld im Editor hat den Knopf „Bild oder Ton“. Dort lädst du Dateien hoch, verlinkst ein YouTube-Video oder lässt den Text vorlesen. Eigene Tonfolgen schreibst du als „tones: C4 E4 G4“.'), h('h2', 'Mehrere richtige Antworten'), h('p', 'Trenne erlaubte Schreibweisen mit einem senkrechten Strich, zum Beispiel „Fluss|Strom“.'), h('h2', 'Teilen'), h('p', 'Der Inhalt einer Übung steckt vollständig im Link. Wer den Link hat, kann die Übung spielen, und auch die Lösungen lassen sich daraus auslesen. Für Prüfungen ist das nicht geeignet.'), h('h2', 'Welche Daten gespeichert werden'), h('p', 'Übungen, Sammlungen und Lernstand speichert Knobelwerk nur in deinem Browser. Daten gehen erst dann an andere Anbieter, wenn eine Übung verlinkte Bilder oder Dateien enthält oder du ein YouTube-Video startest. Zum Vorlesen nutzt Knobelwerk die Sprachausgabe deines Browsers. Je nach Stimme wird der Text dafür an den Anbieter des Browsers übertragen. Dasselbe gilt für die Spracherkennung in „Sprich die Antwort“. Tonaufnahmen, Fragebögen und geschriebene Texte bleiben auf deinem Gerät.')));
+const missing = (t = 'Diese Seite gibt es nicht.') => fill(main, h('div.wrap.page', h('h1', 'Nicht gefunden'), h('p', t), h('a.btn.main', { href: '#/entdecken' }, 'Übungen entdecken')));
+
+async function route() {
+  if (location.hash === lastHash && leave) return; if (dirty && !confirm('Deine Änderungen sind noch nicht gespeichert. Trotzdem verlassen?')) { history.replaceState(null, '', lastHash || '#/'); return; }
+  const no = ++routeNo; lastHash = location.hash; leave?.(); leave = null; document.querySelectorAll('dialog').forEach(d => d.remove()); const path = location.hash.slice(1) || '/', [p, qs] = path.split('?'), [, a, b, c] = p.split('/'); const embed = a === 'e'; if (!embed) chrome(path); document.body.classList.toggle('is-embed', embed); let out;
+  if (!a) home(); else if (a === 'entdecken') discover(new URLSearchParams(qs)); else if (a === 'neu') { if (!b) chooser(); else if (Object.hasOwn(TYPES, b)) out = editorView(main, { type: b, title: '', task: '', subject: '', level: '', hint: '', success: '', data: blankData(TYPES[b].fields) }, true); else missing(); }
+  else if (a === 'bearbeiten') { const x = Store.apps[b]; x ? out = editorView(main, { ...clone(x), data: { ...blankData(TYPES[x.type].fields), ...clone(x.data) } }) : missing('Diese Übung ist in diesem Browser nicht gespeichert.'); }
+  else if (a === 'app') { const x = findApp(b); x ? out = appView(x) : missing('Diese Übung ist in diesem Browser nicht gespeichert.'); }
+  else if (a === 'sammlungen') colsView(); else if (a === 'sammlung-neu') out = colEditor({ title: '', desc: '', apps: [] }); else if (a === 'sammlung-bearbeiten' && Store.cols[b]) out = colEditor(Store.cols[b]);
+  else if (a === 'sammlung') { const x = findCol(b); if (x) out = colView(x, x.apps.map(findApp).filter(Boolean), +c, i => `#/sammlung/${b}/${i}`, [Store.cols[b] && h('a.btn', { href: '#/sammlung-bearbeiten/' + b }, 'Sammlung bearbeiten'), h('button.btn', { type: 'button', onclick: () => { const k = colPack(x), apps = x.apps.map(findApp).filter(Boolean); shareDialog(x.title, k, { knobelwerk: 1, apps: apps.map(y => ({ ...slim(y), id: y.id })), cols: [{ title: x.title, desc: x.desc, apps: apps.map(y => y.id) }] }); } }, 'Sammlung teilen')]); else missing('Diese Sammlung ist in diesem Browser nicht gespeichert.'); }
+  else if (a === 't' || a === 'e') { try { const x = await unpack(b); if (no !== routeNo) return; if (x.c) { const as = x.a.map(checkApp); out = colView({ title: String(x.c.title || 'Sammlung'), desc: String(x.c.desc || '') }, as, +c, i => `#/${a}/${b}/${i}`); } else out = appView(checkApp(x), { shared: true, embed }); } catch (e) { console.warn(e); if (no === routeNo) missing('Der Link ist unvollständig oder beschädigt. Kopiere ihn noch einmal ganz.'); } }
+  else if (a === 'meine') mine(); else if (a === 'hilfe') helpPage(); else missing();
+  leave = out || (() => { }); document.title = (main.querySelector('h1')?.textContent && a ? main.querySelector('h1').textContent + ' – ' : '') + 'Knobelwerk'; window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+Store.init().then(() => { leave = null; route(); });

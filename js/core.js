@@ -1,0 +1,167 @@
+'use strict';
+/* Gemeinsame Helfer: DOM, Inhalte (Text/Bild/Ton), Speicher, Teilen-Links */
+
+const ROD = {1:'#F4F1E8',2:'#D8412F',3:'#8CC63F',4:'#8A4FA3',5:'#F5C518',6:'#1E7B4F',7:'#2B2F36',8:'#8A5A3C',9:'#2563B8',10:'#F08A24'};
+
+/** h('div.klasse', {attr}, ...kinder): Texte werden immer als Text eingesetzt, nie als HTML. */
+function h(sel, props, ...kids) {
+  const [tag, ...cls] = sel.split('.');
+  const el = document.createElement(tag || 'div');
+  if (cls.length) el.className = cls.join(' ');
+  if (props != null && (typeof props !== 'object' || props instanceof Node || Array.isArray(props))) { kids.unshift(props); props = null; }
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'style' && typeof v === 'object') for (const [a, b] of Object.entries(v)) el.style.setProperty(a, b);
+    else if (k === 'class') el.className += ' ' + v;
+    else if (['value', 'checked', 'disabled', 'selected'].includes(k)) el[k] = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  const add = c => { if (Array.isArray(c)) c.forEach(add); else if (c != null && c !== false) el.append(c); };
+  add(kids);
+  return el;
+}
+const fill = (el, ...kids) => { el.replaceChildren(...kids.flat(9).filter(k => k != null && k !== false)); return el; };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const clone = o => JSON.parse(JSON.stringify(o));
+function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+/** Mischt so, dass die Ausgangsreihenfolge nicht zufällig stehen bleibt. */
+function shuffleHard(a) { if (a.length < 2) return [...a]; let s, n = 0; do s = shuffle(a); while (n++ < 20 && s.every((x, i) => x === a[i])); return s; }
+let toastTimer;
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3200); }
+
+/* ---------- Antworten vergleichen ---------- */
+const squash = s => String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').replace(/[’‘]/g, "'");
+const asNum = s => /^[-+−]?\d+([.,]\d+)?$/.test(s) ? parseFloat(s.replace('−', '-').replace(',', '.')) : NaN;
+/** solutions: "went|has gone": senkrechter Strich trennt erlaubte Antworten. */
+function matches(input, solutions, strict) {
+  const a = squash(input); if (!a) return false;
+  return String(solutions).split('|').some(s => { const b = squash(s);
+    return a === b || (!strict && a.toLowerCase() === b.toLowerCase()) || asNum(a) === asNum(b); });
+}
+const firstOf = s => squash(String(s).split('|')[0]);
+
+/* ---------- Inhalte: {t, img, aud, vid, say, hide} oder einfacher Text ---------- */
+const norm = it => it == null ? { t: '' } : typeof it === 'object' ? it : { t: String(it) };
+const hasItem = it => { it = norm(it); return !!(squash(it.t) || it.img || it.aud || it.vid); };
+const itemKey = it => { it = norm(it); return [squash(it.t), it.img || '', it.aud || '', it.vid || ''].join('\u0001'); };
+const itemText = it => squash(norm(it).t) || (norm(it).img ? 'Bild' : norm(it).aud ? 'Ton' : norm(it).vid ? 'Film' : '');
+const safeUrl = (u, kind) => { u = String(u || '').trim(); return /^https?:\/\//i.test(u) || new RegExp('^data:' + kind + '/', 'i').test(u) ? u : ''; };
+function ytId(u) { const m = String(u || '').match(/(?:youtu\.be\/|youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/))([\w-]{11})/); return m ? m[1] : null; }
+
+/** "tones:C4 E4 G4" wird im Browser zu einer WAV-Datei. H steht wie im Deutschen für das englische B. */
+const toneCache = {};
+function toneUrl(spec) {
+  if (toneCache[spec]) return toneCache[spec];
+  const st = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, H: 11, B: 11 }, rate = 16000, len = 0.9;
+  const notes = spec.slice(6).trim().split(/[\s,]+/).slice(0, 120);
+  const n = Math.floor(rate * len), pcm = new Int16Array(n * notes.length);
+  notes.forEach((s, k) => {
+    const m = s.toUpperCase().match(/^([A-H])(#?)(\d?)$/); if (!m) return;
+    const f = 440 * 2 ** ((st[m[1]] + (m[2] ? 1 : 0) + 12 * ((m[3] || 4) - 4) - 9) / 12);
+    for (let i = 0; i < n; i++) { const t = i / rate, env = Math.min(1, t * 60) * Math.exp(-3 * t) * Math.min(1, (len - t) * 40);
+      pcm[k * n + i] = 11000 * env * (Math.sin(2 * Math.PI * f * t) + .35 * Math.sin(4 * Math.PI * f * t) + .15 * Math.sin(6 * Math.PI * f * t)); }
+  });
+  const b = new DataView(new ArrayBuffer(44)), w = (o, s) => [...s].forEach((c, i) => b.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); b.setUint32(4, 36 + pcm.byteLength, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true);
+  b.setUint32(24, rate, true); b.setUint32(28, rate * 2, true); b.setUint16(32, 2, true); b.setUint16(34, 16, true); w(36, 'data'); b.setUint32(40, pcm.byteLength, true);
+  return toneCache[spec] = URL.createObjectURL(new Blob([b, pcm], { type: 'audio/wav' }));
+}
+const audioUrl = a => /^tones:/i.test(a || '') ? toneUrl(a) : safeUrl(a, 'audio');
+let nowPlaying;
+function stopSound() { nowPlaying?.pause(); nowPlaying = null; window.speechSynthesis?.cancel(); }
+function playSound(a, rate = 1) { const u = audioUrl(a); if (!u) return; stopSound(); nowPlaying = new Audio(u); nowPlaying.playbackRate = rate; nowPlaying.play().catch(() => toast('Der Ton lässt sich nicht abspielen. Prüfe die Adresse.')); }
+function speak(text, lang, rate = 1) {
+  if (!window.speechSynthesis) return toast('Dieser Browser kann nicht vorlesen.');
+  stopSound(); const u = new SpeechSynthesisUtterance(text); u.lang = lang || 'de-DE'; u.rate = rate;
+  const v = speechSynthesis.getVoices().find(v => v.lang.replace('_', '-').startsWith(u.lang.slice(0, 2))); if (v) u.voice = v;
+  speechSynthesis.speak(u);
+}
+const soundIcon = () => { const s = h('span.snd', { 'aria-hidden': 'true' }); return s; };
+/** YouTube wird erst nach einem Klick geladen, vorher fließen keine Daten. */
+function ytBox(id, onload) {
+  const box = h('div.yt');
+  box.append(h('button.btn.mini', { type: 'button', onclick: e => { e.stopPropagation();
+    const f = h('iframe', { src: `https://www.youtube-nocookie.com/embed/${id}?enablejsapi=1&rel=0&origin=${encodeURIComponent(location.origin)}`, allow: 'autoplay; encrypted-media; fullscreen', allowfullscreen: true, referrerpolicy: 'strict-origin-when-cross-origin', title: 'YouTube-Video' });
+    fill(box, f); onload?.(f); } }, 'Video von YouTube laden'), h('small', 'Dabei werden Daten an YouTube übertragen.'));
+  return box;
+}
+function media(it) {
+  it = norm(it); const out = h('span.item'); const img = safeUrl(it.img, 'image');
+  if (img) out.append(h('img', { src: img, alt: it.t || 'Bild zur Aufgabe', draggable: 'false' }));
+  if (it.vid && ytId(it.vid)) out.append(ytBox(ytId(it.vid)));
+  if (it.aud && audioUrl(it.aud)) out.append(h('button.btn.mini', { type: 'button', 'aria-label': 'Ton abspielen', onclick: e => { e.stopPropagation(); playSound(it.aud); } }, soundIcon(), 'Anhören'));
+  if (it.say && it.t) out.append(h('button.btn.mini', { type: 'button', 'aria-label': 'Vorlesen', onclick: e => { e.stopPropagation(); speak(it.t, it.say); } }, soundIcon(), 'Vorlesen'));
+  if (squash(it.t) && !(it.hide && it.say)) out.append(h('span.txt', it.t));
+  return out;
+}
+
+/* ---------- Speicher: IndexedDB, damit auch Bilder Platz haben ---------- */
+const Store = {
+  apps: {}, cols: {}, done: {}, db: null,
+  async init() {
+    try {
+      this.db = await new Promise((ok, no) => { const r = indexedDB.open('knobelwerk', 1);
+        r.onupgradeneeded = () => ['apps', 'cols', 'done'].forEach(s => r.result.createObjectStore(s)); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+      await this.load();
+      const bc = window.BroadcastChannel && new BroadcastChannel('knobelwerk'); this.bc = bc; if (bc) bc.onmessage = () => this.load();
+    } catch (e) { console.warn(e); this.broken = true; }
+  },
+  async load() {
+    for (const s of ['apps', 'cols', 'done']) { const os = this.db.transaction(s).objectStore(s), o = {};
+      const q = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+      const [k, v] = await Promise.all([q(os.getAllKeys()), q(os.getAll())]); k.forEach((x, i) => o[x] = v[i]); this[s] = o; }
+  },
+  async put(s, id, val) {
+    if (this.db) await new Promise((ok, no) => { const t = this.db.transaction(s, 'readwrite'); val === undefined ? t.objectStore(s).delete(id) : t.objectStore(s).put(val, id);
+      t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error); });
+    if (val === undefined) delete this[s][id]; else this[s][id] = val;
+    this.bc?.postMessage(1);
+  },
+};
+const findApp = id => Store.apps[id] || SAMPLES.find(a => a.id === id);
+const findCol = id => Store.cols[id] || SAMPLE_COLS.find(c => c.id === id);
+
+/* ---------- Teilen: Der Inhalt steckt komprimiert im Link ---------- */
+async function pipe(bytes, stream, max) {
+  const rd = new Blob([bytes]).stream().pipeThrough(stream).getReader(), parts = []; let n = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; n += value.length; if (max && n > max) throw Error('zu groß'); parts.push(value); }
+  return new Uint8Array(await new Blob(parts).arrayBuffer());
+}
+async function pack(obj) {
+  const b = await pipe(new TextEncoder().encode(JSON.stringify(obj)), new CompressionStream('deflate-raw')); let s = '';
+  for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function unpack(s) {
+  const b = Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+  return JSON.parse(new TextDecoder().decode(await pipe(b, new DecompressionStream('deflate-raw'), 40e6)));
+}
+const slim = a => ({ type: a.type, title: a.title, task: a.task, subject: a.subject, level: a.level, success: a.success, hint: a.hint, data: a.data });
+/** Fremde Daten (Link oder Datei) auf bekannte Felder und Typen begrenzen. */
+function checkApp(a, inner) {
+  if (inner && Object.hasOwn(TYPES, a?.type) && TYPES[a.type].container) throw Error('Lernwege lassen sich nicht ineinander einbetten');
+  if (!a || !Object.hasOwn(TYPES, a.type) || typeof a.data !== 'object' || !a.data) throw Error('Unbekannte Übung');
+  const s = k => typeof a[k] === 'string' ? a[k].slice(0, 2000) : '';
+  const data = cleanData(TYPES[a.type].fields, a.data), err = validate(TYPES[a.type].fields, data);
+  if (err) throw Error(err);
+  return { type: a.type, title: s('title') || 'Ohne Titel', task: s('task'), subject: s('subject'), level: s('level'), success: s('success'), hint: s('hint'), data };
+}
+function download(name, text, mime = 'application/json') { const u = URL.createObjectURL(new Blob([text], { type: mime })); const a = h('a', { href: u, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
+const fileName = t => t.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'uebung';
+
+/* ---------- Registrierung der Übungstypen ---------- */
+const TYPES = {};
+const GROUPS = [
+  { id: 'zuordnen', name: 'Zuordnen', color: ROD[2] }, { id: 'ordnen', name: 'Ordnen und Schätzen', color: ROD[10] },
+  { id: 'fragen', name: 'Fragen beantworten', color: ROD[9] }, { id: 'schreiben', name: 'Schreiben', color: ROD[6] }, { id: 'spielen', name: 'Rätseln und Spielen', color: ROD[4] },
+  { id: 'hoeren', name: 'Hören und Sprechen', color: ROD[5] }, { id: 'zeigen', name: 'Darstellen und Erkunden', color: ROD[3] }, { id: 'wege', name: 'Lernwege bauen', color: ROD[8] },
+  { id: 'mathe', name: 'Rechnen und Zeichnen', color: ROD[2] }, { id: 'klasse', name: 'Im Klassenzimmer', color: ROD[7] }];
+/** pic: "x,y,breite,höhe,farbnummer[,rundung]" je Stab, Zeichenfläche 80×56 */
+const addType = (id, def) => { TYPES[id] = { id, ...def }; };
+function pic(id) {
+  const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'); s.setAttribute('viewBox', '0 0 80 56'); s.setAttribute('class', 'pic'); s.setAttribute('aria-hidden', 'true');
+  for (const p of TYPES[id].pic.split(' ')) { const [x, y, w, hh, c, r] = p.split(',').map(Number), e = document.createElementNS(NS, 'rect');
+    Object.entries({ x, y, width: w, height: hh, rx: r || 1.5, fill: c === 0 ? '#C9D8D2' : ROD[c] }).forEach(([k, v]) => e.setAttribute(k, v)); if (c === 1) e.setAttribute('stroke', '#9DB5AC'); s.append(e); }
+  return s;
+}

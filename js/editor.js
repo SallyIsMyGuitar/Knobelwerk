@@ -1,0 +1,118 @@
+'use strict';
+/* Der Editor entsteht aus der Feldbeschreibung (fields) des jeweiligen Übungstyps. */
+
+const cleanItem = v => { const o = norm(v), s = k => typeof o[k] === 'string' ? o[k].trim() : ''; const r = { t: s('t'), img: safeUrl(s('img'), 'image'), aud: /^tones:/i.test(s('aud')) ? s('aud') : safeUrl(s('aud'), 'audio'), vid: ytId(s('vid')) ? s('vid') : '', say: /^[a-z]{2}-[A-Z]{2}$/.test(s('say')) ? s('say') : '', hide: o.hide ? 1 : '' };
+  for (const k in r) if (!r[k]) delete r[k]; const ks = Object.keys(r); return !ks.length ? '' : ks.length === 1 && ks[0] === 't' ? r.t : r; };
+function cleanData(fields, d) {
+  const out = {};
+  for (const f of fields) { const v = d[f.k];
+    if (f.type === 'item') out[f.k] = cleanItem(v);
+    else if (f.type === 'num') out[f.k] = v === '' || v == null || !Number.isFinite(+v) ? null : +v;
+    else if (f.type === 'bool') out[f.k] = !!v;
+    else if (f.type === 'select') out[f.k] = f.options.some(o => o[0] === v) ? v : f.def;
+    else if (f.type === 'list' || f.type === 'points') out[f.k] = (Array.isArray(v) ? v : []).slice(0, 300).map(r => { const c = cleanData(f.fields, Object(r)); if (f.type === 'points') { c.x = Math.min(100, Math.max(0, +r?.x || 0)); c.y = Math.min(100, Math.max(0, +r?.y || 0)); } return c; }).filter(r => f.type === 'points' || !emptyRow(f.fields, r));
+    else if (f.type === 'table') { const t = (Array.isArray(v) ? v : []).filter(Array.isArray).slice(0, 60), w = Math.min(20, Math.max(0, ...t.map(r => r.length))); out[f.k] = t.map(r => Array.from({ length: w }, (_, i) => String(r[i] ?? '').trim())).filter((r, i) => !i || r.some(Boolean)); }
+    else if (f.type === 'app') { try { out[f.k] = v ? checkApp(v, true) : null; } catch { out[f.k] = null; } }
+    else if (f.type === 'image') out[f.k] = safeUrl(v, 'image');
+    else out[f.k] = typeof v === 'string' ? v : v == null ? '' : String(v); }
+  return out;
+}
+const emptyRow = (fs, r) => fs.every(f => f.type === 'item' ? !hasItem(r[f.k]) : ['text', 'area'].includes(f.type) ? !squash(r[f.k]) : f.type === 'list' ? !r[f.k].length : ['image', 'app'].includes(f.type) ? !r[f.k] : f.type === 'num' && fs.every(x => ['num', 'select', 'bool'].includes(x.type)) ? r[f.k] == null : true);
+/** Liefert die erste Fehlermeldung oder ''. */
+function validate(fields, d, where = '') {
+  for (const f of fields) { const v = d[f.k], name = `„${f.label.replace(/ \(freiwillig\)/, '')}“`;
+    if (f.req && (f.type === 'item' ? !hasItem(v) : f.type === 'num' ? v == null : !squash(v))) return `${where}Fülle das Feld ${name} aus.`;
+    if (f.type === 'table') { if (v.length < f.minRows || (v[0]?.length || 0) < f.minCols) return `${where}Die Tabelle braucht mindestens ${f.minRows} Zeilen und ${f.minCols} Spalten mit Inhalt.`; const body = v.slice(1).flat(); if (f.gaps ? !body.some(c => /^\[.+\]$/.test(c)) : !v.slice(1).some(r => r.slice(1).some(Boolean))) return f.gaps ? 'Setze mindestens ein Feld in eckige Klammern, damit es ausgefüllt werden muss.' : 'Fülle mindestens ein Feld rechts der ersten Spalte aus.'; }
+    if (f.min && v.length < f.min) return `${where}${name} braucht mindestens ${f.min} ${f.min === 1 ? 'Eintrag' : 'Einträge'}.`;
+    if (f.check) { const e = f.check(v, d); if (e) return where + e; }
+    if (f.type === 'list' || f.type === 'points') for (let i = 0; i < v.length; i++) { const e = validate(f.fields, v[i], `${where}${f.label.replace(/ \(freiwillig\)/, '')}, Nr. ${i + 1}: `); if (e) return e; }
+    if (f.k === 'max' && d.min != null && d.max != null && d.max <= d.min) return `${where}Das Ende muss größer sein als der Anfang.`; }
+  return '';
+}
+const blankRow = fs => { const o = {}; for (const f of fs) o[f.k] = f.def ?? (f.type === 'list' ? Array.from({ length: Math.max(f.min || 0, 1) }, () => blankRow(f.fields)) : f.type === 'points' ? [] : f.type === 'table' ? Array.from({ length: 4 }, () => ['', '', '']) : f.type === 'bool' ? false : f.type === 'num' ? null : ''); return o; };
+const blankData = fs => { const o = blankRow(fs); for (const f of fs) if (f.type === 'list') o[f.k] = Array.from({ length: f.min ? Math.max(f.min, 3) : 0 }, () => blankRow(f.fields)); return o; };
+
+const readFile = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
+/** Bilder werden verkleinert, damit Speicher und Dateien handlich bleiben. */
+async function readImage(f, max = 1400) {
+  if (!f.type.startsWith('image/')) throw Error('Das ist keine Bilddatei.'); const url = await readFile(f); if (f.type === 'image/svg+xml' || f.type === 'image/gif') return url;
+  const im = new Image(); im.src = url; try { await im.decode(); } catch { throw Error('Dieses Bildformat kann der Browser nicht öffnen. Nimm JPG oder PNG.'); }
+  const s = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas'); c.width = im.naturalWidth * s; c.height = im.naturalHeight * s; c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); return c.toDataURL('image/webp', .85);
+}
+async function readAV(f, kinds) { if (!kinds.some(k => f.type.startsWith(k + '/'))) throw Error('Dieser Dateityp passt hier nicht.'); if (f.size > 25e6) throw Error('Die Datei ist größer als 25 MB. Kürze sie oder verlinke sie.'); return readFile(f); }
+const fileBtn = (label, accept, read, set) => { const i = h('input', { type: 'file', accept, onchange: async () => { try { if (i.files[0]) set(await read(i.files[0])); } catch (e) { toast(e.message || 'Die Datei konnte nicht gelesen werden.'); } i.value = ''; } }); return h('label.btn.file', label, i); };
+let fid = 0;
+
+function fieldUI(f, obj, root, changed, redraw) {
+  const id = 'f' + ++fid, v = obj[f.k], set = x => { obj[f.k] = x; changed(); }, help = f.help && h('small.help', { id: id + 'h' }, f.help), lab = h('label', { for: id }, f.label), base = { id, 'aria-describedby': f.help ? id + 'h' : null };
+  const wrap = (...k) => h('div.field', { class: 'f-' + f.type }, ...k);
+  switch (f.type) {
+    case 'text': return wrap(lab, h('input.in', { ...base, type: 'text', value: v ?? '', oninput: e => set(e.target.value) }), help);
+    case 'num': return wrap(lab, h('input.in', { ...base, type: 'number', step: 'any', value: v ?? '', oninput: e => set(e.target.value === '' ? null : +e.target.value) }), help);
+    case 'area': return wrap(lab, h('textarea.in', { ...base, rows: f.rows || 5, value: v ?? '', oninput: e => set(e.target.value) }), help);
+    case 'bool': return wrap(h('label.checkbox', h('input', { type: 'checkbox', checked: !!v, onchange: e => set(e.target.checked) }), f.label), help);
+    case 'select': return wrap(lab, h('select.in', { ...base, onchange: e => set(e.target.value) }, f.options.map(([a, b]) => h('option', { value: a, selected: a === v }, b))), help);
+    case 'item': return itemUI(f, obj, id, changed);
+    case 'pixels': { const W = 12, H = 10, g = Array.from({ length: H }, (_, y) => Array.from({ length: W }, (_, x) => pixRows(v)[y]?.[x] || '0')); let c = '1', down = false; const pens = h('div.row', PAL.map((p, i) => h('button.pen', { type: 'button', 'aria-label': PALN[i], title: PALN[i], 'aria-pressed': i === 1, style: { background: p }, onclick: e => { c = String(i); [...pens.children].forEach(x => x.setAttribute('aria-pressed', x === e.currentTarget)); } }))); const put = b => { const [y, x] = b.dataset.p.split(',').map(Number); if (g[y][x] === c) return; g[y][x] = c; b.style.background = PAL[c]; set(g.map(r => r.join('')).join('\n')); }; const grid = h('div.pix.paint', { style: { '--n': W }, onpointerdown: e => { const b = e.target.closest('[data-p]'); if (b) { down = true; e.target.releasePointerCapture?.(e.pointerId); put(b); } }, onpointermove: e => { if (!down || !e.buttons) return down = false; const b = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-p]'); if (b && grid.contains(b)) put(b); }, onpointerup: () => down = false }, g.flatMap((r, y) => r.map((q, x) => h('button', { type: 'button', 'data-p': y + ',' + x, 'aria-label': `Zeile ${y + 1}, Spalte ${x + 1}`, style: { background: PAL[q] }, onclick: e => put(e.currentTarget) })))); return h('fieldset.field.f-list', h('legend', f.label), pens, grid); }
+    case 'date': return wrap(lab, h('input.in', { ...base, type: 'date', value: v ?? '', oninput: e => set(e.target.value) }), help);
+    case 'ref': { const s = h('select.in', { ...base, onchange: e => set(e.target.value) }), draw = () => { const cur = obj[f.k] || '', names = [...new Set((root[f.list] || []).map(r => squash(r[f.key])).filter(Boolean))]; if (cur && !names.includes(cur)) names.push(cur); fill(s, h('option', { value: '' }, f.none || 'Bitte wählen'), names.map(n => h('option', { value: n, selected: n === cur }, n))); }; s.addEventListener('focus', draw); s.addEventListener('pointerdown', () => document.activeElement !== s && draw()); draw(); return wrap(lab, s, help); }
+    case 'app': { const list = allApps().filter(a => !TYPES[a.type].container), cur = v, s = h('select.in', { ...base, onchange: e => { if (e.target.value === '*') return set(cur); const a = findApp(e.target.value); set(a ? clone(slim(a)) : null); } }, h('option', { value: '' }, f.req ? 'Bitte wählen' : 'Keine Übung'), cur && h('option', { value: '*', selected: true }, `${cur.title} (eingebettet)`), list.map(a => h('option', { value: a.id }, `${a.title} (${TYPES[a.type].name})`))); return wrap(lab, s, h('small.help', 'Eigene Übungen legst du vorher an. Eingebettet wird eine Kopie. Spätere Änderungen am Original wirken sich hier nicht aus.')); }
+    case 'image': { const box = h('div'); const draw = () => { const cur = obj[f.k]; fill(box, safeUrl(cur, 'image') && h('img.thumb', { src: safeUrl(cur, 'image'), alt: 'Vorschau' }), h('div.row', fileBtn(cur ? 'Anderes Bild wählen' : 'Bild hochladen', 'image/*', x => readImage(x, f.big ? 4096 : 1400), x => { set(x); draw(); redraw(); }), h('input.in', { id, type: 'url', placeholder: 'oder Bildadresse (https://…)', value: /^data:/.test(cur) ? '' : cur || '', onchange: e => { set(e.target.value.trim()); draw(); redraw(); } }))); }; draw(); return wrap(lab, box, help); }
+    case 'av': { const inp = h('input.in', { ...base, type: 'text', value: /^data:/.test(v) ? 'Eigene Datei' : v || '', oninput: e => set(e.target.value.trim()) }); return wrap(lab, h('div.row', inp, fileBtn('Datei hochladen', 'audio/*,video/*', x => readAV(x, ['audio', 'video']), x => { set(x); inp.value = 'Eigene Datei'; })), help); }
+    case 'list': return listUI(f, obj, root, changed);
+    case 'points': return pointsUI(f, obj, root, changed);
+    case 'table': return tableUI(f, obj, changed, help);
+  }
+}
+function itemUI(f, obj, id, changed) {
+  const get = () => norm(obj[f.k]), put = p => { obj[f.k] = { ...get(), ...p }; changed(); }, extra = h('div.extras', { hidden: true }), sum = h('span.has');
+  const mark = () => { const i = get(); sum.textContent = [i.img && 'Bild', i.aud && 'Ton', i.vid && 'Video', i.say && 'Vorlesen'].filter(Boolean).join(', '); };
+  const draw = () => { const i = get(); mark(); fill(extra,
+    h('div.row', i.img ? [h('img.thumb.s', { src: safeUrl(i.img, 'image'), alt: 'Vorschau' }), h('button.btn', { type: 'button', onclick: () => { put({ img: '' }); draw(); } }, 'Bild entfernen')] : [fileBtn('Bild hochladen', 'image/*', x => readImage(x), x => { put({ img: x }); draw(); }), h('input.in', { type: 'url', 'aria-label': 'Bildadresse', placeholder: 'oder Bildadresse (https://…)', onchange: e => { const u = safeUrl(e.target.value, 'image'); if (!u && e.target.value) return toast('Die Bildadresse muss mit https:// beginnen.'); put({ img: u }); draw(); } })]),
+    h('div.row', i.aud ? [h('button.btn', { type: 'button', onclick: () => playSound(i.aud) }, 'Ton abspielen'), h('button.btn', { type: 'button', onclick: () => { put({ aud: '' }); draw(); } }, 'Ton entfernen')] : [fileBtn('Ton hochladen', 'audio/*', x => readAV(x, ['audio']), x => { put({ aud: x }); draw(); }), h('input.in', { type: 'text', 'aria-label': 'Tonadresse', placeholder: 'oder Adresse, oder Töne: tones: C4 E4 G4', onchange: e => { const x = e.target.value.trim(); if (x && !/^tones:/i.test(x) && !safeUrl(x, 'audio')) return toast('Die Tonadresse muss mit https:// beginnen.'); put({ aud: x }); draw(); } })]),
+    h('div.row', h('input.in', { type: 'url', 'aria-label': 'YouTube-Adresse', placeholder: 'YouTube-Adresse', value: i.vid || '', onchange: e => { const x = e.target.value.trim(); if (x && !ytId(x)) return toast('Das ist keine YouTube-Adresse.'); put({ vid: x }); mark(); } })),
+    h('div.row', h('select.in', { 'aria-label': 'Text vorlesen', onchange: e => { put({ say: e.target.value }); draw(); } }, [['', 'Text nicht vorlesen'], ['de-DE', 'Auf Deutsch vorlesen'], ['en-GB', 'Auf Englisch vorlesen'], ['fr-FR', 'Auf Französisch vorlesen'], ['es-ES', 'Auf Spanisch vorlesen'], ['it-IT', 'Auf Italienisch vorlesen'], ['tr-TR', 'Auf Türkisch vorlesen']].map(([a, b]) => h('option', { value: a, selected: a === (i.say || '') }, b))), i.say && h('label.checkbox', h('input', { type: 'checkbox', checked: !!i.hide, onchange: e => put({ hide: e.target.checked ? 1 : '' }) }), 'Text verstecken, nur hören'))); };
+  const btn = h('button.btn.mini', { type: 'button', 'aria-expanded': 'false', onclick: () => { extra.hidden = !extra.hidden; btn.setAttribute('aria-expanded', !extra.hidden); if (!extra.hidden) draw(); } }, 'Bild oder Ton'); mark();
+  return h('div.field.f-item', h('label', { for: id }, f.label), h('div.row', h('input.in', { id, type: 'text', value: get().t || '', oninput: e => put({ t: e.target.value }) }), btn), sum, extra, f.help && h('small.help', f.help));
+}
+function rowsUI(fields, row, root, changed) { const uis = fields.map(x => fieldUI(x, row, root, changed, () => uis.forEach(u => u.redraw?.()))); return uis; }
+function listUI(f, obj, root, changed) {
+  const box = h('div.list'), list = () => obj[f.k] ??= [];
+  const draw = focus => { fill(box, list().map((r, i) => h('div.entry', { role: 'group', 'aria-label': `${f.label}, Nr. ${i + 1}` }, h('div.entry-fields', { class: 'n' + f.fields.length }, rowsUI(f.fields, r, root, changed)),
+      h('div.entry-tools', h('button.btn.mini', { type: 'button', disabled: !i, 'aria-label': `Nr. ${i + 1} nach oben`, onclick: () => { list().splice(i - 1, 0, list().splice(i, 1)[0]); changed(); draw(); } }, '▲'), h('button.btn.mini', { type: 'button', 'aria-label': `Nr. ${i + 1} löschen`, onclick: () => { list().splice(i, 1); changed(); draw(); } }, 'Löschen')))),
+    h('button.btn.add', { type: 'button', onclick: () => { list().push(blankRow(f.fields)); changed(); draw(true); } }, f.add)); if (focus) box.querySelectorAll(':scope > .entry')[list().length - 1]?.querySelector('input,textarea')?.focus(); };
+  draw(); return h('fieldset.field.f-list', h('legend', f.label), f.help && h('small.help', f.help), box);
+}
+function pointsUI(f, obj, root, changed) {
+  const box = h('div'); const pts = () => obj[f.k] ??= [];
+  const draw = focus => { const src = safeUrl(obj[f.image], 'image'); if (!src) return fill(box, h('p.empty', 'Wähle zuerst ein Bild. Danach setzt du hier die Markierungen.')); let drag = null, moved = false;
+    const img = h('img', { src, alt: 'Bild zum Markieren', draggable: 'false' }), at = e => { const r = img.getBoundingClientRect(), c = v => Math.round(Math.min(100, Math.max(0, v)) * 10) / 10; return { x: c((e.clientX - r.left) / r.width * 100), y: c((e.clientY - r.top) / r.height * 100) }; };
+    const area = h('div.imgbox.setpoints', { onclick: e => { if (moved) { moved = false; return; } if (e.target.closest('.pin')) return; pts().push({ ...at(e), ...blankRow(f.fields) }); changed(); draw(true); }, onpointermove: e => { if (!drag) return; moved = true; Object.assign(drag.p, at(e)); drag.el.style.left = drag.p.x + '%'; drag.el.style.top = drag.p.y + '%'; }, onpointerup: () => { if (drag && moved) changed(); drag = null; } }, img,
+      pts().map((p, i) => { const el = h('div.pin', { tabindex: 0, role: 'button', 'aria-label': `Markierung ${i + 1}, mit Pfeiltasten verschieben`, style: { left: p.x + '%', top: p.y + '%' }, onpointerdown: e => { moved = false; drag = { p, el }; area.setPointerCapture?.(e.pointerId); e.preventDefault(); }, onkeydown: e => { const a = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (a) { e.preventDefault(); p.x = Math.min(100, Math.max(0, p.x + a[0])); p.y = Math.min(100, Math.max(0, p.y + a[1])); el.style.left = p.x + '%'; el.style.top = p.y + '%'; changed(); } } }, String(i + 1)); return el; }));
+    fill(box, h('small.help', 'Klicke ins Bild, um eine Markierung zu setzen. Zum Verschieben ziehen.'), area, pts().map((p, i) => h('div.entry', h('b.no', String(i + 1)), h('div.entry-fields', rowsUI(f.fields, p, root, changed)), h('div.entry-tools', h('button.btn.mini', { type: 'button', 'aria-label': `Markierung ${i + 1} löschen`, onclick: () => { pts().splice(i, 1); changed(); draw(); } }, 'Löschen')))),
+      h('button.btn.add', { type: 'button', onclick: () => { pts().push({ x: 50, y: 50, ...blankRow(f.fields) }); changed(); draw(true); } }, 'Markierung in der Mitte hinzufügen')); if (focus) [...box.querySelectorAll('.entry')].at(-1)?.querySelector('input')?.focus({ preventScroll: true }); };
+  draw(); const el = h('fieldset.field.f-list', h('legend', f.label), box); el.redraw = draw; return el;
+}
+function tableUI(f, obj, changed, help) {
+  const box = h('div'), t = () => obj[f.k]; const act = fn => () => { fn(); changed(); draw(); };
+  const draw = () => fill(box, h('div.scroll', h('table.grid.edit', h('tbody', t().map((r, y) => h('tr', r.map((c, x) => h(y ? 'td' : 'th', h('input.in', { type: 'text', value: c, 'aria-label': y ? `Zeile ${y}, Spalte ${x + 1}` : `Überschrift ${x + 1}`, oninput: e => { r[x] = e.target.value; changed(); } }))), h('td.del', y > 0 && t().length > 2 && h('button.btn.mini', { type: 'button', 'aria-label': `Zeile ${y} löschen`, onclick: act(() => t().splice(y, 1)) }, 'Löschen'))))))),
+    h('div.row', h('button.btn', { type: 'button', onclick: act(() => t().push(t()[0].map(() => ''))) }, 'Zeile hinzufügen'), h('button.btn', { type: 'button', onclick: act(() => t().forEach(r => r.push(''))) }, 'Spalte hinzufügen'), h('button.btn', { type: 'button', disabled: t()[0].length <= 2, onclick: act(() => t().forEach(r => r.pop())) }, 'Letzte Spalte löschen')));
+  draw(); return h('fieldset.field.f-list', h('legend', f.label), help, box);
+}
+
+let dirty = false;
+window.addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
+function editorView(main, app, isNew) {
+  const type = TYPES[app.type], prev = h('div'), msg = h('p.formerr', { role: 'alert' }); let player, timer; dirty = false;
+  const snapshot = () => { const data = cleanData(type.fields, app.data); return { err: validate(type.fields, data), app: { ...app, data } }; };
+  const preview = () => { player?.stop(); const s = snapshot(); prev.className = ''; if (s.err) return fill(prev, h('p.empty', s.err)); player = mountPlayer(prev, { ...s.app, title: app.title || 'Ohne Titel' }, { h: 'h2', edit: true }); };
+  const changed = () => { dirty = true; msg.textContent = ''; clearTimeout(timer); timer = setTimeout(preview, 700); };
+  const save = async e => { e.preventDefault(); if (!squash(app.title)) { msg.textContent = 'Gib der Übung einen Titel.'; form.querySelector('input').focus(); return; } const s = snapshot(); if (s.err) { msg.textContent = s.err; return; }
+    const now = Date.now(), rec = { ...slim(s.app), id: app.id || uid(), created: app.created || now, updated: now }; try { await Store.put('apps', rec.id, rec); } catch (x) { console.error(x); msg.textContent = 'Speichern hat nicht geklappt. Vielleicht ist der Browserspeicher voll oder im privaten Modus gesperrt.'; return; } dirty = false; toast('Gespeichert'); location.hash = '#/app/' + rec.id; };
+  const meta = [{ k: 'title', type: 'text', label: 'Titel' }, { k: 'task', type: 'area', rows: 2, label: 'Aufgabenstellung' }], more = [{ k: 'subject', type: 'select', label: 'Fach', def: '', options: [['', 'Ohne Fach'], ...SUBJECTS.map(s => [s, s])] }, { k: 'level', type: 'select', label: 'Stufe', def: '', options: [['', 'Alle Stufen'], ...LEVELS.map(s => [s, s])] }, { k: 'hint', type: 'text', label: 'Tipp (freiwillig)' }, { k: 'success', type: 'text', label: 'Rückmeldung bei richtiger Lösung', help: 'Ohne Eingabe erscheint „Alles richtig!“' }];
+  let uis = []; const redraw = () => uis.forEach(u => u.redraw?.());
+  uis = type.fields.map(f => fieldUI(f, app.data, app.data, changed, redraw));
+  const form = h('form.editor', { onsubmit: save }, h('div.type-line', pic(app.type), h('div', h('h1', isNew ? 'Übung erstellen' : 'Übung bearbeiten'), h('p', `${type.name}: ${type.desc}`))), meta.map(f => fieldUI(f, app, app, changed)), h('section.content', h('h2', 'Inhalt'), uis), h('section', h('h2', 'Einordnung und Rückmeldung'), h('div.two', more.map(f => fieldUI(f, app, app, changed)))), h('div.savebar', h('button.btn.main', { type: 'submit' }, 'Übung speichern'), h('a.btn', { href: isNew ? '#/neu' : '#/app/' + app.id }, 'Abbrechen'), msg));
+  fill(main, h('div.wrap.edit-grid', form, h('aside.preview', { 'aria-label': 'Vorschau' }, h('h2.sidehead', 'Vorschau'), prev))); preview();
+  return () => { clearTimeout(timer); player?.stop(); dirty = false; };
+}
