@@ -15,6 +15,20 @@ Damit Links und QR-Codes für andere funktionieren, den Ordner auf einen beliebi
 - `js/editor.js`: Editor, entsteht aus der Feldbeschreibung `fields` des Werkzeugs
 - `js/samples.js`, `js/samples2.js`, `js/samples3.js`: Beispielübungen, Fächer, Stufen
 - `js/app.js`: Seiten und Navigation
+- `manifest.webmanifest`, `icons/`: Knobelwerk als App auf dem Home-Bildschirm
+- `tests/`: automatischer Test im Browser
 
 Neues Werkzeug: `addType('id', { name, group, desc, pic, fields, play(root, data, ctx) })` aufrufen. Der Editor ist dann schon da.
 Für die Startseite außerdem ein Beispiel in `samples.js` ergänzen.
+
+## Testen
+
+Die App selbst braucht keine Pakete, nur der Test:
+
+```
+npm ci
+npx playwright install chromium
+npm test
+```
+
+Geprüft werden alle Beispiele in drei Bildschirmgrößen, der Editor, Teilen-Links, Zahlenvergleich, gespeicherte Texte und Sicherung. Auf GitHub läuft der Test bei jedem Pull Request.

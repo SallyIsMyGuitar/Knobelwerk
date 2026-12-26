@@ -32,7 +32,9 @@ function toast(msg) { const t = document.getElementById('toast'); t.textContent 
 
 /* ---------- Antworten vergleichen ---------- */
 const squash = s => String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').replace(/[’‘]/g, "'");
-const asNum = s => /^[-+−]?\d+([.,]\d+)?$/.test(s) ? parseFloat(s.replace('−', '-').replace(',', '.')) : NaN;
+/** Punkt oder Leerzeichen vor genau drei Ziffern trennt wie im Deutschen Tausender: 1.000 ist tausend, 0.125 bleibt eine Dezimalzahl. */
+const ungroup = s => /^[-+−]?[1-9]\d{0,2}([. ])\d{3}(\1\d{3})*(,\d+)?$/.test(s) ? s.replace(/[. ]/g, '') : s;
+const asNum = s => { s = ungroup(s); return /^[-+−]?\d+([.,]\d+)?$/.test(s) ? parseFloat(s.replace('−', '-').replace(',', '.')) : NaN; };
 /** solutions: "went|has gone": senkrechter Strich trennt erlaubte Antworten. */
 function matches(input, solutions, strict) {
   const a = squash(input); if (!a) return false;
@@ -115,9 +117,29 @@ const Store = {
   async put(s, id, val) {
     if (this.db) await new Promise((ok, no) => { const t = this.db.transaction(s, 'readwrite'); val === undefined ? t.objectStore(s).delete(id) : t.objectStore(s).put(val, id);
       t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error); });
+    if (s !== 'done' && val !== undefined) keepStorage();
     if (val === undefined) delete this[s][id]; else this[s][id] = val;
     this.bc?.postMessage(1);
   },
+};
+/** Bittet den Browser, die Daten nicht von sich aus zu löschen. Safari stimmt vor allem für Apps auf dem Home-Bildschirm zu. */
+let askedPersist = false;
+async function keepStorage() {
+  if (askedPersist) return; askedPersist = true;
+  try { if (!await navigator.storage.persisted()) await navigator.storage.persist(); } catch { }
+}
+const isPersisted = async () => { try { return await navigator.storage.persisted(); } catch { return false; } };
+
+/* ---------- Eingegebene Texte: je Übung ein Eintrag im localStorage ---------- */
+const Notes = {
+  pre: 'knobelwerk-text-',
+  valid: v => !!v && typeof v === 'object' && !Array.isArray(v),
+  get(key) { try { const v = JSON.parse(localStorage.getItem(this.pre + key)); return this.valid(v) ? v : {}; } catch { return {}; } },
+  set(key, val) { try { localStorage.setItem(this.pre + key, JSON.stringify(val)); return true; } catch { return false; } },
+  keys() { try { return Object.keys(localStorage).filter(k => k.startsWith(this.pre)).map(k => k.slice(this.pre.length)); } catch { return []; } },
+  all() { return Object.fromEntries(this.keys().map(k => [k, this.get(k)])); },
+  /** Löscht die Texte einer Übung und aller darin eingebetteten Übungen. */
+  remove(key) { this.keys().filter(k => k === key || k.startsWith(key + '/')).forEach(k => localStorage.removeItem(this.pre + k)); },
 };
 const findApp = id => Store.apps[id] || SAMPLES.find(a => a.id === id);
 const findCol = id => Store.cols[id] || SAMPLE_COLS.find(c => c.id === id);
@@ -138,6 +160,15 @@ async function unpack(s) {
   return JSON.parse(new TextDecoder().decode(await pipe(b, new DecompressionStream('deflate-raw'), 40e6)));
 }
 const slim = a => ({ type: a.type, title: a.title, task: a.task, subject: a.subject, level: a.level, success: a.success, hint: a.hint, data: a.data });
+/** 53-Bit-Streuwert (cyrb53), nur zum Unterscheiden von Inhalten. */
+function hash(s) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909); b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+/** Kennung einer Übung. Ohne eigene id (geteilt oder eingebettet) entscheidet der gesamte Inhalt, nicht nur der Titel. */
+const appKey = a => a.id || 'geteilt-' + hash(JSON.stringify(slim(a)));
 /** Fremde Daten (Link oder Datei) auf bekannte Felder und Typen begrenzen. */
 function checkApp(a, inner) {
   if (inner && Object.hasOwn(TYPES, a?.type) && TYPES[a.type].container) throw Error('Lernwege lassen sich nicht ineinander einbetten');

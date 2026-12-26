@@ -67,9 +67,9 @@ function go(fn) { leave?.(); leave = fn() || null; window.scrollTo(0, 0); }
 function colsView() { const cs = [...Object.values(Store.cols), ...SAMPLE_COLS]; fill(main, h('div.wrap.page', h('div.headline', h('h1', 'Sammlungen'), h('a.btn.main', { href: '#/sammlung-neu' }, 'Sammlung erstellen')), h('p.lead', 'Eine Sammlung fasst mehrere Übungen zu einem Lernweg zusammen.'), h('div.col-list', cs.map(c => { const as = c.apps.map(findApp).filter(Boolean), done = as.filter(a => Store.done[a.id]).length; return h('a.col', { href: '#/sammlung/' + c.id }, h('strong', c.title), h('span', c.desc), progress(as.length, done), h('span', `${done} von ${as.length} erledigt`)); })))); }
 const progress = (n, done, cur = -1) => h('span.score.small', { 'aria-hidden': 'true' }, Array.from({ length: Math.max(1, n) }, (_, i) => h('i', { class: (i < done ? 'hit' : '') + (i === cur ? ' cur' : '') })));
 function colView(c, apps, idx, link, extra) {
-  if (!apps.length) return fill(main, h('div.wrap.page', h('h1', c.title), h('p.empty', 'Diese Sammlung enthält keine Übungen mehr.'), extra)); idx = Math.min(apps.length - 1, Math.max(0, idx || 0)); const key = a => a.id || 'geteilt-' + a.title, solved = a => Store.done[key(a)];
-  const tabs = h('ol.path'), draw = () => fill(tabs, apps.map((a, i) => h('li', h('a', { href: link(i), 'aria-current': i === idx ? 'step' : null, class: solved(a) ? 'done' : '' }, h('b', String(i + 1)), a.title, solved(a) && h('span.a-done', 'Erledigt'))))); draw();
-  return appView({ ...apps[idx], id: key(apps[idx]) }, { solved: draw, shared: !apps[idx].id, before: h('div.col-head', h('h1.small', c.title), c.desc && h('p', c.desc), tabs), after: h('div.row.end', idx > 0 && h('a.btn', { href: link(idx - 1) }, 'Vorherige Übung'), idx < apps.length - 1 && h('a.btn.main', { href: link(idx + 1) }, 'Nächste Übung'), extra) });
+  if (!apps.length) return fill(main, h('div.wrap.page', h('h1', c.title), h('p.empty', 'Diese Sammlung enthält keine Übungen mehr.'), extra)); idx = Math.min(apps.length - 1, Math.max(0, idx || 0)); const keys = apps.map(appKey), solved = i => Store.done[keys[i]];
+  const tabs = h('ol.path'), draw = () => fill(tabs, apps.map((a, i) => h('li', h('a', { href: link(i), 'aria-current': i === idx ? 'step' : null, class: solved(i) ? 'done' : '' }, h('b', String(i + 1)), a.title, solved(i) && h('span.a-done', 'Erledigt'))))); draw();
+  return appView({ ...apps[idx], id: keys[idx] }, { solved: draw, shared: !apps[idx].id, before: h('div.col-head', h('h1.small', c.title), c.desc && h('p', c.desc), tabs), after: h('div.row.end', idx > 0 && h('a.btn', { href: link(idx - 1) }, 'Vorherige Übung'), idx < apps.length - 1 && h('a.btn.main', { href: link(idx + 1) }, 'Nächste Übung'), extra) });
 }
 function colEditor(c) {
   c = clone(c); const list = h('div'), pool = h('div.pick'), msg = h('p.formerr', { role: 'alert' }); let q = '';
@@ -81,15 +81,31 @@ function colEditor(c) {
 }
 
 /* ---------- Meine Übungen ---------- */
+/** Texte aus einer Sicherung übernehmen. map ordnet alten Übungs-ids die neuen zu. Vorhandene Texte bleiben stehen. */
+function importNotes(texts, map) {
+  if (!Notes.valid(texts)) return 0;
+  const have = new Set(Notes.keys()); let n = 0;
+  for (const [key, val] of Object.entries(texts)) {
+    const [id, ...rest] = key.split('/'), to = Object.hasOwn(map, id) ? map[id] : /^(beispiel|geteilt)-/.test(id) ? id : null, k = to && [to, ...rest].join('/');
+    if (k && Notes.valid(val) && !have.has(k) && Notes.set(k, val)) n++;
+  }
+  return n;
+}
+/** Hinweis, solange der Browser die Daten von sich aus löschen darf. */
+function storageNote() {
+  const p = h('p.warn', { hidden: true }, 'Dieser Browser kann gespeicherte Daten löschen, wenn du Knobelwerk länger nicht öffnest. Auf iPad und iPhone hilft: in Safari „Teilen“ und dann „Zum Home-Bildschirm“ wählen und Knobelwerk von dort starten. Speichere vorher eine Sicherung und lies sie dort wieder ein.');
+  isPersisted().then(ok => p.hidden = ok); return p;
+}
 function mine() {
   const as = Object.values(Store.apps).sort((a, b) => b.updated - a.updated), cs = Object.values(Store.cols);
-  const del = (s, x) => h('button.btn', { type: 'button', onclick: async () => { if (!confirm(`„${x.title}“ endgültig löschen? Das lässt sich nicht rückgängig machen.`)) return; await Store.put(s, x.id, undefined); toast('Gelöscht'); mine(); } }, 'Löschen');
+  const del = (s, x) => h('button.btn', { type: 'button', onclick: async () => { if (!confirm(`„${x.title}“ endgültig löschen?${s === 'apps' ? ' Eingegebene Texte und der Lernstand dieser Übung werden mitgelöscht.' : ''} Das lässt sich nicht rückgängig machen.`)) return; await Store.put(s, x.id, undefined); if (s === 'apps') { Notes.remove(x.id); await Store.put('done', x.id, undefined); } toast('Gelöscht'); mine(); } }, 'Löschen');
   const imp = fileBtn('Datei einlesen', '.json,application/json', f => f.text(), async t => { let j; try { j = JSON.parse(t); } catch { return toast('Das ist keine Knobelwerk-Datei.'); } let n = 0, bad = 0; const map = {}; for (const a of Array.isArray(j.apps) ? j.apps : []) try { const id = uid(); await Store.put('apps', id, { ...checkApp(a), id, created: Date.now(), updated: Date.now() }); if (a.id) map[a.id] = id; n++; } catch (e) { console.warn(e); bad++; }
-    for (const c of Array.isArray(j.cols) ? j.cols : []) { const apps = (Array.isArray(c.apps) ? c.apps : []).map(i => map[i] || (SAMPLES.some(s => s.id === i) ? i : null)).filter(Boolean); if (apps.length) { const id = uid(); await Store.put('cols', id, { id, title: String(c.title || 'Sammlung'), desc: String(c.desc || ''), apps }); } } toast(n ? `${n} ${n === 1 ? 'Übung' : 'Übungen'} eingelesen${bad ? `, ${bad} fehlerhaft` : ''}` : 'Die Datei enthält keine lesbaren Übungen.'); mine(); });
+    for (const c of Array.isArray(j.cols) ? j.cols : []) { const apps = (Array.isArray(c.apps) ? c.apps : []).map(i => map[i] || (SAMPLES.some(s => s.id === i) ? i : null)).filter(Boolean); if (apps.length) { const id = uid(); await Store.put('cols', id, { id, title: String(c.title || 'Sammlung'), desc: String(c.desc || ''), apps }); } }
+    const texts = importNotes(j.texts, map); toast(!n && texts ? 'Eingegebene Texte eingelesen' : n ? `${n} ${n === 1 ? 'Übung' : 'Übungen'} eingelesen${bad ? `, ${bad} fehlerhaft` : ''}` : 'Die Datei enthält keine lesbaren Übungen.'); mine(); });
   fill(main, h('div.wrap.page', h('div.headline', h('h1', 'Meine Übungen'), h('a.btn.main', { href: '#/neu' }, 'Übung erstellen')), Store.broken && h('p.warn', 'Dieser Browser erlaubt gerade kein Speichern. Verlasse den privaten Modus, damit Übungen erhalten bleiben.'),
     as.length ? h('div.app-list', as.map(a => h('div.own', appRow(a), h('div.row', h('a.btn', { href: '#/bearbeiten/' + a.id }, 'Bearbeiten'), h('button.btn', { type: 'button', onclick: () => shareDialog(a.title, slim(a), appFile(a)) }, 'Teilen'), del('apps', a))))) : h('p.empty', 'Hier erscheinen deine eigenen Übungen. ', h('a', { href: '#/neu' }, 'Erstelle die erste'), ' oder lies eine Datei ein.'),
     cs.length > 0 && [h('h2', 'Meine Sammlungen'), h('div.app-list', cs.map(c => h('div.own', h('a.app-row', { href: '#/sammlung/' + c.id }, h('span.a-main', h('strong', c.title), h('span', c.desc))), h('div.row', h('a.btn', { href: '#/sammlung-bearbeiten/' + c.id }, 'Bearbeiten'), del('cols', c)))))],
-    h('h2', 'Sichern und übertragen'), h('p', 'Alles liegt nur in diesem Browser. Speichere ab und zu eine Sicherung, vor allem bevor du Browserdaten löschst oder das Gerät wechselst.'), h('div.row', h('button.btn', { type: 'button', disabled: !as.length && !cs.length, onclick: () => download('knobelwerk-sicherung.json', JSON.stringify({ knobelwerk: 1, apps: as, cols: cs })) }, 'Sicherung speichern'), imp)));
+    h('h2', 'Sichern und übertragen'), h('p', 'Alles liegt nur in diesem Browser. Speichere ab und zu eine Sicherung, vor allem bevor du Browserdaten löschst oder das Gerät wechselst. Die Sicherung enthält auch alle Texte, die in diesem Browser in Übungen eingegeben wurden. Zum Weitergeben einzelner Übungen nimm „Teilen“.'), !Store.broken && storageNote(), h('div.row', h('button.btn', { type: 'button', disabled: !as.length && !cs.length && !Notes.keys().length, onclick: () => download('knobelwerk-sicherung.json', JSON.stringify({ knobelwerk: 1, apps: as, cols: cs, texts: Notes.all() })) }, 'Sicherung speichern'), imp)));
 }
 const helpPage = () => fill(main, h('div.wrap.page.prose', h('h1', 'Hilfe und Datenschutz'), h('h2', 'Karten bewegen'), h('p', 'Karten kannst du ziehen. Oder du tippst erst die Karte an und dann das Ziel. Mit der Tastatur geht es über Tabulator und Eingabetaste.'), h('h2', 'Bild, Ton und Vorlesen'), h('p', 'Fast jedes Feld im Editor hat den Knopf „Bild oder Ton“. Dort lädst du Dateien hoch, verlinkst ein YouTube-Video oder lässt den Text vorlesen. Eigene Tonfolgen schreibst du als „tones: C4 E4 G4“.'), h('h2', 'Mehrere richtige Antworten'), h('p', 'Trenne erlaubte Schreibweisen mit einem senkrechten Strich, zum Beispiel „Fluss|Strom“.'), h('h2', 'Teilen'), h('p', 'Der Inhalt einer Übung steckt vollständig im Link. Wer den Link hat, kann die Übung spielen, und auch die Lösungen lassen sich daraus auslesen. Für Prüfungen ist das nicht geeignet.'), h('h2', 'Welche Daten gespeichert werden'), h('p', 'Übungen, Sammlungen und Lernstand speichert Knobelwerk nur in deinem Browser. Daten gehen erst dann an andere Anbieter, wenn eine Übung verlinkte Bilder oder Dateien enthält oder du ein YouTube-Video startest. Zum Vorlesen nutzt Knobelwerk die Sprachausgabe deines Browsers. Je nach Stimme wird der Text dafür an den Anbieter des Browsers übertragen. Dasselbe gilt für die Spracherkennung in „Sprich die Antwort“. Tonaufnahmen, Fragebögen und geschriebene Texte bleiben auf deinem Gerät.')));
 const missing = (t = 'Diese Seite gibt es nicht.') => fill(main, h('div.wrap.page', h('h1', 'Nicht gefunden'), h('p', t), h('a.btn.main', { href: '#/entdecken' }, 'Übungen entdecken')));
@@ -107,4 +123,4 @@ async function route() {
   leave = out || (() => { }); document.title = (main.querySelector('h1')?.textContent && a ? main.querySelector('h1').textContent + ' – ' : '') + 'Knobelwerk'; window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
-Store.init().then(() => { leave = null; route(); });
+Store.init().then(() => { if (matchMedia('(display-mode: standalone)').matches || navigator.standalone) keepStorage(); leave = null; route(); });
