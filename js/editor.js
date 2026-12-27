@@ -19,15 +19,20 @@ function cleanData(fields, d) {
 }
 const emptyRow = (fs, r) => fs.every(f => f.type === 'item' ? !hasItem(r[f.k]) : ['text', 'area'].includes(f.type) ? !squash(r[f.k]) : f.type === 'list' ? !r[f.k].length : ['image', 'app'].includes(f.type) ? !r[f.k] : f.type === 'num' && fs.every(x => ['num', 'select', 'bool'].includes(x.type)) ? r[f.k] == null : true);
 /** Liefert die erste Fehlermeldung oder ''. */
-function validate(fields, d, where = '') {
-  for (const f of fields) { const v = d[f.k], name = `„${f.label.replace(/ \(freiwillig\)/, '')}“`;
-    if (f.req && (f.type === 'item' ? !hasItem(v) : f.type === 'num' ? v == null : !squash(v))) return `${where}Fülle das Feld ${name} aus.`;
-    if (f.type === 'table') { if (v.length < f.minRows || (v[0]?.length || 0) < f.minCols) return `${where}Die Tabelle braucht mindestens ${f.minRows} Zeilen und ${f.minCols} Spalten mit Inhalt.`; const body = v.slice(1).flat(); if (f.gaps ? !body.some(c => /^\[.+\]$/.test(c)) : !v.slice(1).some(r => r.slice(1).some(Boolean))) return f.gaps ? 'Setze mindestens ein Feld in eckige Klammern, damit es ausgefüllt werden muss.' : 'Fülle mindestens ein Feld rechts der ersten Spalte aus.'; }
-    if (f.min && v.length < f.min) return `${where}${name} braucht mindestens ${f.min} ${f.min === 1 ? 'Eintrag' : 'Einträge'}.`;
-    if (f.check) { const e = f.check(v, d); if (e) return where + e; }
-    if (f.type === 'list' || f.type === 'points') for (let i = 0; i < v.length; i++) { const e = validate(f.fields, v[i], `${where}${f.label.replace(/ \(freiwillig\)/, '')}, Nr. ${i + 1}: `); if (e) return e; }
-    if (f.k === 'max' && d.min != null && d.max != null && d.max <= d.min) return `${where}Das Ende muss größer sein als der Anfang.`; }
-  return '';
+const validate = (fields, d) => problems(fields, d)[0]?.text || '';
+/** Alle Mängel als {text, msg, path, check}: text mit Ortsangabe, msg ohne. raw sind die ungekürzten Eingaben des Editors.
+    cleanData lässt leere Einträge weg, deshalb zählen Nummern und Pfade nach raw, also so, wie sie im Editor stehen. */
+function problems(fields, d, raw, where = '', path = []) {
+  const out = [];
+  for (const f of fields) { const v = d[f.k], add = (msg, check) => out.push({ text: where + msg, msg, path: [...path, f.k], check }), name = `„${f.label.replace(/ \(freiwillig\)/, '')}“`;
+    if (f.req && (f.type === 'item' ? !hasItem(v) : f.type === 'num' ? v == null : !squash(v))) { add(`Fülle das Feld ${name} aus.`); continue; }
+    if (f.type === 'table') { if (v.length < f.minRows || (v[0]?.length || 0) < f.minCols) { add(`Die Tabelle braucht mindestens ${f.minRows} Zeilen und ${f.minCols} Spalten mit Inhalt.`); continue; } const body = v.slice(1).flat(); if (f.gaps ? !body.some(c => /^\[.+\]$/.test(c)) : !v.slice(1).some(r => r.slice(1).some(Boolean))) { add(f.gaps ? 'Setze mindestens ein Feld in eckige Klammern, damit es ausgefüllt werden muss.' : 'Fülle mindestens ein Feld rechts der ersten Spalte aus.'); continue; } }
+    if (f.min && v.length < f.min) add(`${name} braucht mindestens ${f.min} ${f.min === 1 ? 'Eintrag' : 'Einträge'}.`);
+    else if (f.check) { const e = f.check(v, d); if (e) add(e, true); }
+    if (f.type === 'list' || f.type === 'points') { const rows = Array.isArray(raw?.[f.k]) ? raw[f.k] : null, at = rows && rows.map((_, i) => i).filter(i => f.type === 'points' || !emptyRow(f.fields, cleanData(f.fields, Object(rows[i]))));
+      v.forEach((r, i) => { const n = at ? at[i] : i; out.push(...problems(f.fields, r, rows?.[n], `${where}${f.label.replace(/ \(freiwillig\)/, '')}, Nr. ${n + 1}: `, [...path, f.k, n])); }); }
+    if (f.k === 'max' && d.min != null && d.max != null && d.max <= d.min) add('Das Ende muss größer sein als der Anfang.'); }
+  return out;
 }
 const blankRow = fs => { const o = {}; for (const f of fs) o[f.k] = f.def ?? (f.type === 'list' ? Array.from({ length: Math.max(f.min || 0, 1) }, () => blankRow(f.fields)) : f.type === 'points' ? [] : f.type === 'table' ? Array.from({ length: 4 }, () => ['', '', '']) : f.type === 'bool' ? false : f.type === 'num' ? null : ''); return o; };
 const blankData = fs => { const o = blankRow(fs); for (const f of fs) if (f.type === 'list') o[f.k] = Array.from({ length: f.min ? Math.max(f.min, 3) : 0 }, () => blankRow(f.fields)); return o; };
@@ -43,7 +48,9 @@ async function readAV(f, kinds) { if (!kinds.some(k => f.type.startsWith(k + '/'
 const fileBtn = (label, accept, read, set) => { const i = h('input', { type: 'file', accept, onchange: async () => { try { if (i.files[0]) set(await read(i.files[0])); } catch (e) { toast(e.message || 'Die Datei konnte nicht gelesen werden.'); } i.value = ''; } }); return h('label.btn.file', label, i); };
 let fid = 0;
 
-function fieldUI(f, obj, root, changed, redraw) {
+/** data-k verbindet das Feld mit seinem Pfad in den Daten, damit Fehlermeldungen es finden. */
+function fieldUI(f, ...rest) { const el = buildField(f, ...rest); if (el) el.dataset.k = f.k; return el; }
+function buildField(f, obj, root, changed, redraw) {
   const id = 'f' + ++fid, v = obj[f.k], set = x => { obj[f.k] = x; changed(); }, help = f.help && h('small.help', { id: id + 'h' }, f.help), lab = h('label', { for: id }, f.label), base = { id, 'aria-describedby': f.help ? id + 'h' : null };
   const wrap = (...k) => h('div.field', { class: 'f-' + f.type }, ...k);
   switch (f.type) {
@@ -100,19 +107,58 @@ function tableUI(f, obj, changed, help) {
   draw(); return h('fieldset.field.f-list', h('legend', f.label), help, box);
 }
 
+/** Eingabetaste springt ins nächste Feld, statt das Formular abzuschicken. Gespeichert wird nur über den Knopf. */
+function enterMoves(e) {
+  const t = e.target; if (e.key !== 'Enter' || e.isComposing || !t.matches('input:not([type=checkbox],[type=file])')) return;
+  e.preventDefault(); if (t.closest('.extras') || t.type === 'search') return t.blur();
+  const all = [...e.currentTarget.querySelectorAll('input:not([type=checkbox],[type=file]),textarea,select')].filter(x => x.offsetParent && !x.closest('.extras')); all[all.indexOf(t) + 1]?.focus();
+}
+
+/** Sucht zu einem Pfad wie ['items', 1, 'q'] das Feld im Editor. */
+function findField(scope, path) {
+  let entry = null, el = null;
+  for (const p of path) {
+    if (typeof p === 'number') entry = [...el.querySelectorAll('.entry')].filter(x => x.parentElement.closest('[data-k]') === el)[p];
+    else el = [...(entry || scope).querySelectorAll('[data-k]')].find(x => x.dataset.k === p && x.parentElement.closest('.entry') === entry);
+    if (!el || (typeof p === 'number' && !entry)) return null;
+  }
+  return el;
+}
+/** Das Eingabefeld, in dem sich ein Mangel beheben lässt. */
+function controlOf(el, p) {
+  const text = [...el.querySelectorAll('input:not([type=checkbox],[type=file]),textarea,select')].filter(x => !x.closest('.extras'));
+  return (p.check && el.querySelector('input[type=checkbox]')) || text.find(x => !x.value) || text[0] || el.querySelector('input,button');
+}
+
 let dirty = false;
 window.addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
-function editorView(main, app, isNew) {
-  const type = TYPES[app.type], prev = h('div'), msg = h('p.formerr', { role: 'alert' }); let player, timer; dirty = false;
-  const snapshot = () => { const data = cleanData(type.fields, app.data); return { err: validate(type.fields, data), app: { ...app, data } }; };
-  const preview = () => { player?.stop(); const s = snapshot(); prev.className = ''; if (s.err) return fill(prev, h('p.empty', s.err)); player = mountPlayer(prev, { ...s.app, title: app.title || 'Ohne Titel' }, { h: 'h2', edit: true }); };
-  const changed = () => { dirty = true; msg.textContent = ''; clearTimeout(timer); timer = setTimeout(preview, 700); };
-  const save = async e => { e.preventDefault(); if (!squash(app.title)) { msg.textContent = 'Gib der Übung einen Titel.'; form.querySelector('input').focus(); return; } const s = snapshot(); if (s.err) { msg.textContent = s.err; return; }
-    const now = Date.now(), rec = { ...slim(s.app), id: app.id || uid(), created: app.created || now, updated: now }; try { await Store.put('apps', rec.id, rec); } catch (x) { console.error(x); msg.textContent = 'Speichern hat nicht geklappt. Vielleicht ist der Browserspeicher voll oder im privaten Modus gesperrt.'; return; } dirty = false; toast('Gespeichert'); location.hash = '#/app/' + rec.id; };
+function editorView(main, app, isNew, draftKey = isNew ? 'neu/' + app.type : app.id) {
+  const type = TYPES[app.type], prev = h('div'), msg = h('p.formerr', { role: 'alert' }), orig = clone(app); let player, timer, draftTimer, told = false; dirty = false;
+  /* Ein Entwurf gilt nur, solange die Übung nicht inzwischen neuer gespeichert wurde. */
+  const draft = Drafts.all[draftKey]; const restored = draft && draft.at > (app.updated || 0); if (restored) app = { ...clone(draft.app), data: { ...blankData(type.fields), ...clone(draft.app.data) } };
+  const keepDraft = () => { if (!draftTimer) return; clearTimeout(draftTimer); draftTimer = null; Drafts.put(draftKey, { at: Date.now(), app: clone(app) }); };
+  const onHide = () => document.visibilityState === 'hidden' && keepDraft(); document.addEventListener('visibilitychange', onHide); window.addEventListener('pagehide', keepDraft);
+  const dropDraft = () => { clearTimeout(draftTimer); draftTimer = null; return Drafts.put(draftKey); };
+  const snapshot = () => { const data = cleanData(type.fields, app.data); return { list: problems(type.fields, data, app.data), app: { ...app, data } }; };
+  const allProblems = s => [...(squash(app.title) ? [] : [{ text: 'Gib der Übung einen Titel.', msg: 'Gib der Übung einen Titel.', path: ['title'], meta: true }]), ...s.list];
+  /** Zeigt jeden Mangel direkt an seinem Feld. */
+  const showProblems = list => {
+    form.querySelectorAll('.fielderr').forEach(x => x.remove()); form.querySelectorAll('.invalid').forEach(x => x.classList.remove('invalid'));
+    form.querySelectorAll('[aria-invalid]').forEach(x => { x.removeAttribute('aria-invalid'); const d = (x.getAttribute('aria-describedby') || '').split(' ').filter(i => i && !i.startsWith('err')).join(' '); d ? x.setAttribute('aria-describedby', d) : x.removeAttribute('aria-describedby'); });
+    list.forEach((p, i) => { const el = findField(p.meta ? form : content, p.path); if (!el || el.classList.contains('invalid')) return; const c = controlOf(el, p), note = h('p.fielderr', { id: 'err' + i }, p.msg);
+      el.classList.add('invalid'); const legend = el.querySelector(':scope>legend'); legend ? legend.after(note) : el.append(note); if (c) { p.control = c; c.setAttribute('aria-invalid', 'true'); c.setAttribute('aria-describedby', [c.getAttribute('aria-describedby'), note.id].filter(Boolean).join(' ')); } });
+    msg.textContent = !list.length ? '' : list.length === 1 ? list[0].text : `${list.length} Angaben fehlen oder passen noch nicht. Als Erstes: ${list[0].text}`;
+  };
+  const preview = () => { player?.stop(); const s = snapshot(); if (told) showProblems(allProblems(s)); prev.className = ''; if (s.list.length) return fill(prev, h('p.empty', s.list[0].text)); player = mountPlayer(prev, { ...s.app, title: app.title || 'Ohne Titel' }, { h: 'h2', edit: true }); };
+  const changed = () => { dirty = true; msg.textContent = ''; clearTimeout(timer); timer = setTimeout(preview, 700); clearTimeout(draftTimer); draftTimer = setTimeout(keepDraft, 700); };
+  const save = async e => { e.preventDefault(); const s = snapshot(), list = allProblems(s); told = list.length > 0; showProblems(list); if (told) { const c = list.find(p => p.control)?.control; c?.focus({ preventScroll: true }); c?.scrollIntoView({ block: 'center' }); return; }
+    const now = Date.now(), rec = { ...slim(s.app), id: app.id || uid(), created: app.created || now, updated: now }; try { await Store.put('apps', rec.id, rec); } catch (x) { console.error(x); msg.textContent = 'Speichern hat nicht geklappt. Vielleicht ist der Browserspeicher voll oder im privaten Modus gesperrt.'; return; } await dropDraft(); dirty = false; toast('Gespeichert'); location.hash = '#/app/' + rec.id; };
   const meta = [{ k: 'title', type: 'text', label: 'Titel' }, { k: 'task', type: 'area', rows: 2, label: 'Aufgabenstellung' }], more = [{ k: 'subject', type: 'select', label: 'Fach', def: '', options: [['', 'Ohne Fach'], ...SUBJECTS.map(s => [s, s])] }, { k: 'level', type: 'select', label: 'Stufe', def: '', options: [['', 'Alle Stufen'], ...LEVELS.map(s => [s, s])] }, { k: 'hint', type: 'text', label: 'Tipp (freiwillig)' }, { k: 'success', type: 'text', label: 'Rückmeldung bei richtiger Lösung', help: 'Ohne Eingabe erscheint „Alles richtig!“' }];
   let uis = []; const redraw = () => uis.forEach(u => u.redraw?.());
   uis = type.fields.map(f => fieldUI(f, app.data, app.data, changed, redraw));
-  const form = h('form.editor', { onsubmit: save }, h('div.type-line', pic(app.type), h('div', h('h1', isNew ? 'Übung erstellen' : 'Übung bearbeiten'), h('p', `${type.name}: ${type.desc}`))), meta.map(f => fieldUI(f, app, app, changed)), h('section.content', h('h2', 'Inhalt'), uis), h('section', h('h2', 'Einordnung und Rückmeldung'), h('div.two', more.map(f => fieldUI(f, app, app, changed)))), h('div.savebar', h('button.btn.main', { type: 'submit' }, 'Übung speichern'), h('a.btn', { href: isNew ? '#/neu' : '#/app/' + app.id }, 'Abbrechen'), msg));
+  const note = restored && h('div.warn.draft', { role: 'status' }, h('p', `Dein Entwurf vom ${new Date(draft.at).toLocaleString('de-DE', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })} Uhr ist wieder da. Er ist noch nicht gespeichert.`), h('button.btn', { type: 'button', onclick: async () => { if (!confirm('Den Entwurf endgültig verwerfen?')) return; await dropDraft(); go(() => editorView(main, orig, isNew, draftKey)); } }, 'Entwurf verwerfen'));
+  const content = h('section.content', h('h2', 'Inhalt'), uis);
+  const form = h('form.editor', { onsubmit: save, onkeydown: enterMoves, novalidate: true }, h('div.type-line', pic(app.type), h('div', h('h1', isNew ? 'Übung erstellen' : 'Übung bearbeiten'), h('p', `${type.name}: ${type.desc}`))), note, meta.map(f => fieldUI(f, app, app, changed)), content, h('section', h('h2', 'Einordnung und Rückmeldung'), h('div.two', more.map(f => fieldUI(f, app, app, changed)))), h('div.savebar', h('button.btn.main', { type: 'submit' }, 'Übung speichern'), h('a.btn', { href: isNew ? '#/neu' : '#/app/' + app.id }, 'Abbrechen'), msg));
   fill(main, h('div.wrap.edit-grid', form, h('aside.preview', { 'aria-label': 'Vorschau' }, h('h2.sidehead', 'Vorschau'), prev))); preview();
-  return () => { clearTimeout(timer); player?.stop(); dirty = false; };
+  return () => { keepDraft(); document.removeEventListener('visibilitychange', onHide); window.removeEventListener('pagehide', keepDraft); clearTimeout(timer); player?.stop(); dirty = false; };
 }

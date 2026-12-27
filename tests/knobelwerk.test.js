@@ -56,7 +56,10 @@ for (const [name, width, height] of [['Desktop', 1280, 900], ['iPad', 820, 1180]
 
 test('Der Editor öffnet sich für jedes Werkzeug', async t => {
   const page = await open(t);
-  for (const id of await page.evaluate(() => Object.keys(TYPES))) { await go(page, '#/neu/' + id); assert.ok(await page.$('form.editor'), id); }
+  for (const id of await page.evaluate(() => Object.keys(TYPES))) {
+    await go(page, '#/neu/' + id); assert.ok(await page.$('form.editor'), id); await page.click('text=Übung speichern');
+    assert.deepEqual(await page.evaluate(() => { const l = document.querySelectorAll('.fielderr').length; return l > 0 && document.activeElement.getAttribute('aria-invalid') === 'true'; }), true, id + ': Fehler am Feld');
+  }
   assert.deepEqual(page.errors, []);
 });
 
@@ -117,6 +120,76 @@ test('Speichern fordert dauerhaften Speicher an', async t => {
   const page = await open(t); await page.evaluate(() => { window.asked = 0; navigator.storage.persisted = async () => false; navigator.storage.persist = async () => { asked++; return false; }; });
   await saveCopy(page, 'beispiel-quiz'); await saveCopy(page, 'beispiel-quiz'); assert.equal(await page.evaluate(() => asked), 1);
   await go(page, '#/meine'); await page.waitForSelector('text=Zum Home-Bildschirm');
+});
+
+test('Paare: Nach dem Antippen sind die anderen Karten das Ziel, nicht der Vorrat', async t => {
+  const page = await open(t); await go(page, '#/app/beispiel-pairs'); const n = await page.locator('.pool .card').count();
+  await page.locator('.pool .card').first().click();
+  assert.equal(await page.locator('.card.target').count(), n - 1); assert.equal(await page.locator('.pool.target').count(), 0);
+  assert.equal(await page.locator('.card.target').first().evaluate(e => getComputedStyle(e).borderTopColor), 'rgb(37, 99, 184)', 'Ziele sind sichtbar markiert');
+  await page.locator('.card.target').first().click(); await page.locator('.pair .card').first().click();
+  assert.equal(await page.locator('.pool.target').count(), 1, 'Eine verbundene Karte darf zurück in den Vorrat');
+});
+
+test('Das Ergebnis nennt Markierungen nur, wenn es welche gibt', async t => {
+  const page = await open(t); await go(page, '#/app/beispiel-pairs'); await page.click('text=Lösung prüfen');
+  assert.match(await page.innerText('.result'), /0 von 6 richtig\. 6 Stellen sind noch offen\./);
+  await go(page, '#/app/beispiel-cards'); await page.locator('.stage .in').first().fill('xx'); await page.click('text=Lösung prüfen');
+  assert.match(await page.innerText('.result'), /Eine Stelle ist falsch und markiert, \d+ sind noch offen\./);
+  assert.equal(await page.locator('.stage .in.bad').count(), 1); assert.equal(await page.locator('.stage [aria-invalid=true]').count(), 1);
+});
+
+test('Richtig und falsch stehen auch als Text da', async t => {
+  const page = await open(t); await go(page, '#/app/beispiel-order'); await page.click('text=Lösung prüfen');
+  await page.waitForFunction(() => document.querySelectorAll('.sort .card>.verdict').length === document.querySelectorAll('.sort li').length);
+  assert.match(await page.locator('.sort').textContent(), /falsch/);
+  await go(page, '#/app/beispiel-quiz'); await page.locator('.choice').first().click(); await page.click('text=Antwort prüfen');
+  await page.waitForSelector('.choice.ok>.verdict'); assert.match(await page.locator('.choice.ok').first().textContent(), /richtig$/);
+});
+
+test('Die Eingabetaste speichert im Editor nicht', async t => {
+  const page = await open(t); await go(page, '#/neu/quiz'); await page.fill('[data-k=title] input', 'Titel'); await page.press('[data-k=title] input', 'Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.closest('[data-k]').dataset.k), 'task');
+  await go(page, '#/neu/pairs'); await page.locator('.entry input').first().fill('a'); await page.locator('.entry input').first().press('Enter');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('.entry .in[type=text]')].filter(x => x.offsetParent).indexOf(document.activeElement)), 1);
+  assert.equal(await page.evaluate(() => Object.keys(Store.apps).length), 0);
+});
+
+test('Ein Entwurf übersteht das Neuladen, Speichern und Verwerfen räumen ihn weg', async t => {
+  const page = await open(t); await go(page, '#/neu/pairs'); await page.fill('[data-k=title] input', 'Mein Entwurf');
+  await page.waitForFunction(() => Drafts.all['neu/pairs']); await page.reload(); await page.waitForSelector('.draft');
+  assert.equal(await page.inputValue('[data-k=title] input'), 'Mein Entwurf');
+  await page.click('text=Entwurf verwerfen'); await page.waitForSelector('.draft', { state: 'detached' }); assert.equal(await page.inputValue('[data-k=title] input'), '');
+  await page.fill('[data-k=title] input', 'Tiere'); const f = page.locator('.entry .in[type=text]:visible');
+  for (let i = 0; i < 4; i++) await f.nth(i).fill('k' + i);
+  await page.click('text=Übung speichern'); await page.waitForSelector('.player h1'); await page.reload(); await page.waitForSelector('.player h1');
+  await go(page, '#/neu/pairs'); assert.equal(await page.locator('.draft').count(), 0); assert.equal(await page.inputValue('[data-k=title] input'), '');
+});
+
+test('Fehler stehen am Feld, mit der Nummer aus dem Editor', async t => {
+  const page = await open(t); await go(page, '#/neu/pairs'); await page.locator('.entry').nth(1).locator('.in[type=text]:visible').first().fill('nur links');
+  await page.click('text=Übung speichern');
+  assert.match(await page.innerText('.savebar'), /3 Angaben fehlen oder passen noch nicht\. Als Erstes: Gib der Übung einen Titel\./);
+  assert.equal(await page.evaluate(() => document.activeElement.closest('[data-k]').dataset.k), 'title');
+  assert.match(await page.locator('.entry').nth(1).innerText(), /Fülle das Feld „Karte 2“ aus/);
+  await page.fill('[data-k=title] input', 'T'); await page.locator('.entry').nth(0).locator('.in[type=text]:visible').first().fill('a'); await page.locator('.entry').nth(0).locator('.in[type=text]:visible').nth(1).fill('b');
+  await page.click('text=Übung speichern'); assert.match(await page.innerText('.savebar'), /Paare, Nr\. 2: Fülle das Feld „Karte 2“ aus\./);
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-invalid')), 'true');
+});
+
+test('Die Werkzeugsuche kennt die Begriffe von Lehrkräften', async t => {
+  const page = await open(t); assert.deepEqual(await page.evaluate(() => Object.keys(KEYWORDS).filter(k => !TYPES[k])), []); assert.deepEqual(await page.evaluate(() => STARTERS.filter(k => !TYPES[k])), []);
+  await go(page, '#/neu');
+  for (const [q, name] of [['Vokabeln', 'Lernkarten'], ['Memory', 'Memo'], ['Karteikarten', 'Lernkarten'], ['Zuordnung', 'Paare verbinden'], ['Zeitstrahl', 'Zahlenstrahl']]) {
+    await page.fill('.toolsearch', q); assert.ok((await page.locator('.tool:visible strong').allInnerTexts()).includes(name), q);
+  }
+  await page.fill('.toolsearch', ''); assert.equal(await page.locator('.jump:visible').count(), 1);
+});
+
+test('Ein geteilter Link zeigt nur die Übung, Lehrkräfte finden ihre Knöpfe zugeklappt', async t => {
+  const page = await open(t); const code = await page.evaluate(() => pack(slim(findApp('beispiel-groups')))); await go(page, '#/t/' + code);
+  assert.equal(await page.locator('header nav').count(), 0); assert.equal(await page.locator('text=Als Vorlage verwenden').isVisible(), false);
+  await page.click('text=Für Lehrkräfte'); await page.click('text=Als Vorlage verwenden'); await page.waitForSelector('form.editor'); assert.equal(await page.locator('header nav').count(), 1);
 });
 
 test('Manifest und Symbole sind vorhanden', () => {
