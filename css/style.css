@@ -182,7 +182,7 @@ figure{margin:0}.show{display:grid;gap:.7rem}.show img{width:100%;max-height:62v
 /* Bewegung: Alles verhält sich wie Holzstäbchen. Teile gleiten an ihren Platz (glide in core.js) und rasten mit einem kurzen Druck ein. */
 .btn,.choice,.top nav a,.tool-main .pic,.app-row,.col,.keys button{transition:background-color .14s,border-color .14s,color .14s}.btn:not(:disabled):active,.choice:active{transform:translateY(1px)}
 .card{transition:transform .14s var(--out),box-shadow .14s var(--out),background-color .14s}.card:not(.flat):active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
-.tool-main:hover .pic svg{transform:translateY(-3px)}.tool-main .pic svg{transition:transform .2s var(--out)}
+.tool-main .pic rect{transition:transform .2s var(--out)}.tool-main:hover .pic rect{transform:translateY(-2px)}
 .slot.full .rod{animation:click .3s calc(120ms + var(--i)*70ms) var(--out)}.slot.full{animation:ring .3s calc(190ms + var(--k)*70ms) backwards}
 .judged .verdict,.choice>.verdict{animation:stamp .22s var(--out)}
 .solved .result .btn{background:var(--deep);color:#fff}.solved .result .btn:hover{background:var(--deep2)}
