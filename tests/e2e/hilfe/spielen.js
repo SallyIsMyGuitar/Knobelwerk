@@ -41,7 +41,7 @@ const PLAY = {
     async wrong(p, d) { await place(p, d.table[1][1], stage(p).locator('[data-drop="s1_1"]')); } },
   timeline: { kind: 'check', total: d => d.items.length, at: async (p, d, x, v) => {
       await p.hit(exact(stage(p).locator('.dock .card'), T(x.a)));
-      const line = stage(p).locator('.line'), share = (v - d.min) / (d.max - d.min); await line.evaluate((e, s) => { const sc = e.closest('.scroll'); sc.scrollLeft = e.offsetWidth * s - sc.clientWidth / 2 + 70; }, share);
+      const line = stage(p).locator('.line'), share = (v - d.min) / (d.max - d.min); await line.evaluate((e, s) => { const sc = e.closest('.scroll'); e.scrollIntoView({ block: 'center' }); sc.scrollLeft = e.offsetWidth * s - sc.clientWidth / 2 + 70; }, share);
       const b = await line.boundingBox(), at = [b.x + b.width * share, b.y + b.height / 2]; p.touch ? await p.touchscreen.tap(...at) : await p.mouse.click(...at); },
     async fill(p, d, n) { for (const x of d.items.slice(0, n)) await this.at(p, d, x, x.v); },
     async wrong(p, d) { const x = d.items[0]; await this.at(p, d, x, x.v < (d.min + d.max) / 2 ? d.max : d.min); } },
