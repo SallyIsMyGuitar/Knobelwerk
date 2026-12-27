@@ -91,7 +91,7 @@ addType('order', { name: 'Reihenfolge', group: 'ordnen', desc: 'Karten in die ri
   play(root, d, ctx) {
     const cards = d.items.map(x => x.a); let o = shuffleHard(cards.map((_, i) => i)), marks = null;
     const move = (from, to) => { if (to < 0 || to >= o.length) return; const [x] = o.splice(from, 1); o.splice(to, 0, x); marks = null; ctx.clear(); draw(); };
-    const step = (from, to) => { move(from, to); const [up, down] = root.querySelectorAll('.sort li')[to].querySelectorAll('.updown button'), b = to < from ? up : down; (b.disabled ? (b === up ? down : up) : b).focus({ preventScroll: true }); };
+    const step = (from, to) => { glide(root, () => move(from, to), { moved: 'o' + o[from] }); const [up, down] = root.querySelectorAll('.sort li')[to].querySelectorAll('.updown button'), b = to < from ? up : down; (b.disabled ? (b === up ? down : up) : b).focus({ preventScroll: true }); };
     const draw = () => fill(root, h('ol.sort', o.map((c, i) => { const id = 'o' + c, m = marks && markCls(marks[i]);
       return h('li', { class: m || '' }, h('span.no', String(i + 1)), card(cards[c], id, { 'data-drop': id }), h('span.updown', h('button.btn.mini', { type: 'button', disabled: !i, 'aria-label': 'Nach oben', onclick: () => step(i, i - 1) }, '▲'), h('button.btn.mini', { type: 'button', disabled: i === o.length - 1, 'aria-label': 'Nach unten', onclick: () => step(i, i + 1) }, '▼'))); })));
     dnd(root, ctx, (a, b) => { if (b) move(o.indexOf(+a.slice(1)), o.indexOf(+b.slice(1))); });

@@ -1,7 +1,7 @@
 'use strict';
 /* Gemeinsame Helfer: DOM, Inhalte (Text/Bild/Ton), Speicher, Teilen-Links */
 
-const ROD = {1:'#F4F1E8',2:'#D8412F',3:'#8CC63F',4:'#8A4FA3',5:'#F5C518',6:'#1E7B4F',7:'#2B2F36',8:'#8A5A3C',9:'#2563B8',10:'#F08A24'};
+const ROD = {1:'#F4F1E8',2:'#D43D2B',3:'#8CC63F',4:'#8A4FA3',5:'#F5C518',6:'#1E7B4F',7:'#2B2F36',8:'#8A5A3C',9:'#2563B8',10:'#F08A24'};
 
 /** h('div.klasse', {attr}, ...kinder): Texte werden immer als Text eingesetzt, nie als HTML. */
 function h(sel, props, ...kids) {
@@ -28,8 +28,29 @@ function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const
 /** Mischt so, dass die Ausgangsreihenfolge nicht zufällig stehen bleibt. */
 function shuffleHard(a) { if (a.length < 2) return [...a]; let s, n = 0; do s = shuffle(a); while (n++ < 20 && s.every((x, i) => x === a[i])); return s; }
 let toastTimer, toastEl;
-/** Kurze Meldung. Im Vollbild und bei offenem Dialog liegt nur dessen Inhalt oben, deshalb zieht sie dorthin um. */
-function toast(msg) { const t = toastEl ??= document.getElementById('toast'), host = [...document.querySelectorAll('dialog[open]')].at(-1) || document.fullscreenElement || document.body; if (t.parentNode !== host) host.append(t); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3200); }
+/** Bewegung ist im System abgeschaltet. */
+const isCalm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Führt change aus und lässt alle Karten von ihrem alten an ihren neuen Platz gleiten. key benennt das Attribut, an dem ein Element nach dem Neuzeichnen
+    wiedererkannt wird. moved ist die Karte, um die es geht: Sie liegt beim Gleiten oben. from gibt für sie einen anderen Startpunkt vor, etwa die Stelle,
+    an der sie losgelassen wurde. Rutscht eine andere Karte in eine neue Zeile, blendet sie dort ein, statt quer über alle anderen zu fliegen. */
+function glide(root, change, { key = 'data-drag', moved, from } = {}) {
+  if (isCalm() || !root.animate) return change();
+  const all = () => root.querySelectorAll(`[${key}]`), was = new Map([...all()].map(el => [el.getAttribute(key), el.getBoundingClientRect()]));
+  change();
+  /* Erst alles messen, dann alles bewegen: So rechnet der Browser das Layout nur einmal neu. */
+  [...all()].map(el => { const id = el.getAttribute(key), own = id === String(moved), a = (own && from) || was.get(id), b = el.getBoundingClientRect(); return a && b.width && [el, a.left - b.left, a.top - b.top, own, b, el.closest('.scroll')?.getBoundingClientRect()]; })
+    .filter(m => m && Math.hypot(m[1], m[2]) > 2)
+    .forEach(([el, x, y, own, r, box]) => {
+      /* Käme die Karte von außerhalb in einen scrollbaren Bereich, würde sie dort abgeschnitten und der Bereich kurz höher. Sie setzt sich dann nur kurz ab. */
+      if (box && (r.top + y < box.top || r.bottom + y > box.bottom)) y = -8, x = 0;
+      if (!own && Math.abs(x) > 160 && Math.abs(y) > 20) return el.animate([{ opacity: .2 }, { opacity: 1 }], { duration: 160 });
+      el.animate([{ transform: `translate(${x}px,${y}px)` }, { transform: 'translate(0,0)' }], { duration: 240, easing: 'cubic-bezier(.16,1,.3,1)', composite: 'add' });
+      /* Unterwegs darf sie keine Tipper abfangen, die dem Ziel darunter gelten. */
+      if (own) { const top = { zIndex: 4, pointerEvents: 'none' }; el.animate([top, top], 240); }
+    });
+}
+/** Kurze Meldung, auf Wunsch mit einem Knopf {label, run}, zum Beispiel „Rückgängig“. Im Vollbild und bei offenem Dialog liegt nur dessen Inhalt oben, deshalb zieht sie dorthin um. */
+function toast(msg, act) { const t = toastEl ??= document.getElementById('toast'), host = [...document.querySelectorAll('dialog[open]')].at(-1) || document.fullscreenElement || document.body; if (t.parentNode !== host) host.append(t); fill(t, msg, act && h('button', { type: 'button', onclick: () => { t.classList.remove('on'); act.run(); } }, act.label)); t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), act ? 8000 : 3200); }
 
 /* ---------- Antworten vergleichen ---------- */
 const squash = s => String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').replace(/[’‘]/g, "'");
