@@ -2,17 +2,19 @@
 /* Rahmen, in dem jede Übung läuft: Aufgabe, Bühne, Prüfen, Ergebnis */
 
 function mountPlayer(box, app, opt = {}) {
-  let ac, round = 0;
+  let ac, round = 0, full = false;
   const key = opt.edit ? null : (opt.parent ? opt.parent + '/' : '') + appKey(app); let notes = key ? Notes.get(key) : {};
-  const save = () => { if (key) Notes.set(key, notes); };
+  const save = () => { if (!key) return; const ok = Notes.set(key, notes); if (!ok && !full) toast('Der Browserspeicher ist voll. Was du jetzt eingibst, geht beim Neuladen verloren.'); full = !ok; };
   const start = () => {
-    ac?.abort(); stopSound(); ac = new AbortController(); const mine = ++round;
+    const held = box.contains(document.activeElement); ac?.abort(); stopSound(); ac = new AbortController(); const mine = ++round;
     const type = TYPES[app.type], stage = h('div.stage', { class: 't-' + app.type }), result = h('div.result', { role: 'status', 'aria-live': 'polite' }), actions = h('div.actions');
     const ctx = {
       signal: ac.signal,
       on: (t, ev, f, o) => t.addEventListener(ev, f, { signal: ctx.signal, ...o }),
-      every: (ms, f) => { const i = setInterval(f, ms); ctx.signal.addEventListener('abort', () => clearInterval(i)); return () => clearInterval(i); },
-      after: (ms, f) => { const i = setTimeout(f, ms); ctx.signal.addEventListener('abort', () => clearTimeout(i)); },
+      /** Aufräumen beim Neustart oder Verlassen. Die Rückgabe räumt schon vorher auf und hinterlässt keinen Listener. */
+      cleanup: f => { const off = () => { ctx.signal.removeEventListener('abort', off); f(); }; ctx.signal.addEventListener('abort', off); return off; },
+      every: (ms, f) => { const i = setInterval(f, ms); return ctx.cleanup(() => clearInterval(i)); },
+      after: (ms, f) => { const off = ctx.cleanup(() => clearTimeout(i)), i = setTimeout(() => { off(); f(); }, ms); },
       /** Knopf „Lösung prüfen“. fn liefert {ok, total} und, wenn die Übung es weiß, bad (falsch und markiert) und open (noch leer). */
       check: (fn, label = 'Lösung prüfen') => { actions.prepend(h('button.btn.main', { type: 'button', onclick: () => ctx.done(fn()) }, label)); },
       edit: opt.edit, key,
@@ -34,11 +36,15 @@ function mountPlayer(box, app, opt = {}) {
     const hint = app.hint && h('p.hint', { hidden: true }, app.hint);
     fill(actions, hint && h('button.btn', { type: 'button', onclick: e => { hint.hidden = !hint.hidden; e.target.textContent = hint.hidden ? 'Tipp zeigen' : 'Tipp ausblenden'; } }, 'Tipp zeigen'),
       type.keeps ? h('button.btn', { type: 'button', onclick: () => { if (!confirm('Alle Eingaben in dieser Übung löschen?')) return; notes = {}; if (key) Notes.remove(key); start(); } }, 'Eingaben löschen') : !type.info && h('button.btn', { type: 'button', onclick: start }, 'Neu starten'),
-      document.fullscreenEnabled && !opt.inner && h('button.btn', { type: 'button', onclick: () => document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen() }, 'Vollbild'));
-    const marks = new MutationObserver(() => showMarks(stage)); marks.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); ctx.signal.addEventListener('abort', () => marks.disconnect());
+      document.fullscreenEnabled && !opt.inner && h('button.btn', { type: 'button', onclick: () => document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen().catch(() => toast('Vollbild ist hier nicht möglich.')) }, 'Vollbild'));
+    /* Verschwindet das Element mit dem Fokus, etwa nach „Weiter“, geht es bei der neuen Frage weiter statt am Seitenanfang. Wurde die Bühne nur neu gezeichnet, bleibt der Fokus auf demselben Knopf. */
+    let last = null; ctx.on(stage, 'focusin', e => last = e.target);
+    const keepFocus = () => { if (!last || last.isConnected || document.activeElement !== document.body) return; const name = el => el.tagName + (el.getAttribute('aria-label') || el.textContent), same = [...stage.querySelectorAll(last.tagName)].filter(x => name(x) === name(last) && !x.disabled && x.offsetParent); last = null; if (same.length === 1) return same[0].focus({ preventScroll: true }); const t = ['.q', 'h3', '.ask'].map(s => stage.querySelector(s)).find(x => x?.offsetParent) || stage; t.tabIndex = -1; t.focus({ preventScroll: true }); };
+    const marks = new MutationObserver(() => { showMarks(stage); keepFocus(); }); marks.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); ctx.signal.addEventListener('abort', () => marks.disconnect());
     box.classList.add('player'); box.classList.toggle('inner', !!opt.inner);
     fill(box, h('div.p-head', h(opt.h || 'h1', app.title), app.task && h('p', app.task)), stage, result, hint, actions);
     try { type.play(stage, clone(app.data), ctx); } catch (e) { console.error(e); fill(stage, h('p.empty', 'Diese Übung ist unvollständig. Öffne sie im Editor und ergänze die fehlenden Angaben.')); }
+    if (held && document.activeElement === document.body) { stage.tabIndex = -1; stage.focus({ preventScroll: true }); }
   };
   start();
   return { stop: () => { round++; ac.abort(); stopSound(); } };
@@ -71,7 +77,7 @@ function dnd(root, ctx, onDrop) {
     const el = id != null && root.querySelector(`[data-drag="${id}"]`), home = el && el.parentElement.closest('[data-drop]');
     root.querySelectorAll('[data-drop]').forEach(z => z.classList.toggle('target', !!el && z !== el && (z !== home || z.dataset.free != null) && !(z.matches('.pair .card')))); };
   const drop = (id, key, ev) => { mark(null); ctx.clear(); onDrop(id, key, ev); root.querySelector(`[data-drag="${id}"]`)?.focus({ preventScroll: true }); };
-  ctx.on(root, 'pointerdown', e => { if (e.button || skip(e.target)) return; const el = e.target.closest('[data-drag]'); if (el && !el.dataset.locked) drag = { el, id: el.dataset.drag, x: e.clientX, y: e.clientY }; });
+  ctx.on(root, 'pointerdown', e => { if (e.button || skip(e.target)) return; const el = e.target.closest('[data-drag]'); if (el && el.dataset.locked == null) drag = { el, id: el.dataset.drag, x: e.clientX, y: e.clientY }; });
   ctx.on(window, 'pointermove', e => {
     if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (!drag.ghost && Math.hypot(dx, dy) > 6) { const r = drag.el.getBoundingClientRect(), g = drag.ghost = drag.el.cloneNode(true); g.classList.add('ghost'); g.removeAttribute('data-drag'); g.removeAttribute('data-drop'); Object.assign(g.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', transform: '' }); (document.fullscreenElement || document.body).append(g); drag.el.classList.add('lifted'); }
@@ -83,7 +89,7 @@ function dnd(root, ctx, onDrop) {
   ctx.on(root, 'click', e => {
     if (block || skip(e.target)) return; const el = e.target.closest('[data-drag]'), dz = e.target.closest('[data-drop]');
     if (sel != null && dz && el?.dataset.drag !== sel && (!el || el === dz || dz.dataset.single != null)) return drop(sel, dz.dataset.drop, e);
-    if (el && !el.dataset.locked) mark(el.dataset.drag === sel ? null : el.dataset.drag);
+    if (el && el.dataset.locked == null) mark(el.dataset.drag === sel ? null : el.dataset.drag);
   });
   ctx.on(root, 'keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-drag],[data-drop]')) { e.preventDefault(); e.target.click(); } if (e.key === 'Escape') mark(null); });
 }

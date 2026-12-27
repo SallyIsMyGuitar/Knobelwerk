@@ -27,8 +27,9 @@ const clone = o => JSON.parse(JSON.stringify(o));
 function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 /** Mischt so, dass die Ausgangsreihenfolge nicht zufällig stehen bleibt. */
 function shuffleHard(a) { if (a.length < 2) return [...a]; let s, n = 0; do s = shuffle(a); while (n++ < 20 && s.every((x, i) => x === a[i])); return s; }
-let toastTimer;
-function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3200); }
+let toastTimer, toastEl;
+/** Kurze Meldung. Im Vollbild und bei offenem Dialog liegt nur dessen Inhalt oben, deshalb zieht sie dorthin um. */
+function toast(msg) { const t = toastEl ??= document.getElementById('toast'), host = [...document.querySelectorAll('dialog[open]')].at(-1) || document.fullscreenElement || document.body; if (t.parentNode !== host) host.append(t); t.textContent = msg; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 3200); }
 
 /* ---------- Antworten vergleichen ---------- */
 const squash = s => String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ').replace(/[’‘]/g, "'");
@@ -41,7 +42,9 @@ function matches(input, solutions, strict) {
   return String(solutions).split('|').some(s => { const b = squash(s);
     return a === b || (!strict && a.toLowerCase() === b.toLowerCase()) || asNum(a) === asNum(b); });
 }
-const firstOf = s => squash(String(s).split('|')[0]);
+const firstOf = s => String(s).split('|').map(squash).find(Boolean) || '';
+/** Für Felder mit mehreren Lösungen: „|“ allein ist keine Antwort. */
+const altGuard = s => squash(s) && !firstOf(s) ? 'Trage mindestens eine Antwort ein.' : '';
 
 /* ---------- Inhalte: {t, img, aud, vid, say, hide} oder einfacher Text ---------- */
 const norm = it => it == null ? { t: '' } : typeof it === 'object' ? it : { t: String(it) };
@@ -72,7 +75,7 @@ function toneUrl(spec) {
 const audioUrl = a => /^tones:/i.test(a || '') ? toneUrl(a) : safeUrl(a, 'audio');
 let nowPlaying;
 function stopSound() { nowPlaying?.pause(); nowPlaying = null; window.speechSynthesis?.cancel(); }
-function playSound(a, rate = 1) { const u = audioUrl(a); if (!u) return; stopSound(); nowPlaying = new Audio(u); nowPlaying.playbackRate = rate; nowPlaying.play().catch(() => toast('Der Ton lässt sich nicht abspielen. Prüfe die Adresse.')); }
+function playSound(a, rate = 1) { const u = audioUrl(a); if (!u) return toast('Der Ton lässt sich nicht abspielen. Prüfe die Adresse.'); stopSound(); nowPlaying = new Audio(u); nowPlaying.playbackRate = rate; nowPlaying.play().catch(() => toast('Der Ton lässt sich nicht abspielen. Prüfe die Adresse.')); }
 function speak(text, lang, rate = 1) {
   if (!window.speechSynthesis) return toast('Dieser Browser kann nicht vorlesen.');
   stopSound(); const u = new SpeechSynthesisUtterance(text); u.lang = lang || 'de-DE'; u.rate = rate;
@@ -100,7 +103,10 @@ function media(it) {
 
 /* ---------- Speicher: IndexedDB, damit auch Bilder Platz haben ---------- */
 const Store = {
-  apps: {}, cols: {}, done: {}, db: null,
+  /* Ohne Prototyp, damit Kennungen aus der Adresszeile wie „constructor“ nichts finden. */
+  apps: Object.create(null), cols: Object.create(null), done: Object.create(null), db: null, damaged: 0,
+  /** Beschädigte Einträge bleiben in der Datenbank, werden aber nicht angezeigt. Sonst käme die ganze Liste nicht zustande. */
+  usable: { apps: a => !!a && Object.hasOwn(TYPES, a.type) && !!a.data && typeof a.data === 'object' && typeof a.title === 'string', cols: c => !!c && Array.isArray(c.apps) && typeof c.title === 'string', done: () => true },
   async init() {
     try {
       this.db = await new Promise((ok, no) => { const r = indexedDB.open('knobelwerk', 1);
@@ -110,9 +116,11 @@ const Store = {
     } catch (e) { console.warn(e); this.broken = true; }
   },
   async load() {
-    for (const s of ['apps', 'cols', 'done']) { const os = this.db.transaction(s).objectStore(s), o = {};
+    let damaged = 0;
+    for (const s of ['apps', 'cols', 'done']) { const os = this.db.transaction(s).objectStore(s), o = Object.create(null);
       const q = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-      const [k, v] = await Promise.all([q(os.getAllKeys()), q(os.getAll())]); k.forEach((x, i) => o[x] = v[i]); this[s] = o; }
+      const [k, v] = await Promise.all([q(os.getAllKeys()), q(os.getAll())]); k.forEach((x, i) => { if (this.usable[s](v[i])) o[x] = v[i]; else damaged++; }); this[s] = o; }
+    this.damaged = damaged;
   },
   async put(s, id, val) {
     if (this.db) await new Promise((ok, no) => { const t = this.db.transaction(s, 'readwrite'); val === undefined ? t.objectStore(s).delete(id) : t.objectStore(s).put(val, id);
@@ -174,6 +182,7 @@ async function pack(obj) {
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 async function unpack(s) {
+  if (!window.DecompressionStream) throw Error('Browser zu alt');
   const b = Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
   return JSON.parse(new TextDecoder().decode(await pipe(b, new DecompressionStream('deflate-raw'), 40e6)));
 }
@@ -191,7 +200,7 @@ const appKey = a => a.id || 'geteilt-' + hash(JSON.stringify(slim(a)));
 function checkApp(a, inner) {
   if (inner && Object.hasOwn(TYPES, a?.type) && TYPES[a.type].container) throw Error('Lernwege lassen sich nicht ineinander einbetten');
   if (!a || !Object.hasOwn(TYPES, a.type) || typeof a.data !== 'object' || !a.data) throw Error('Unbekannte Übung');
-  const s = k => typeof a[k] === 'string' ? a[k].slice(0, 2000) : '';
+  const s = k => typeof a[k] === 'string' ? a[k].slice(0, 20000) : '';
   const data = cleanData(TYPES[a.type].fields, a.data), err = validate(TYPES[a.type].fields, data);
   if (err) throw Error(err);
   return { type: a.type, title: s('title') || 'Ohne Titel', task: s('task'), subject: s('subject'), level: s('level'), success: s('success'), hint: s('hint'), data };

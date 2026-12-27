@@ -4,8 +4,8 @@ const letters = w => squash(w).toUpperCase().replace(/[^\p{L}\p{N}]/gu, '');
 
 /** Legt Wörter so, dass sich möglichst viele kreuzen. Übrige Wörter kommen in eigene Zeilen darunter. */
 function buildCrossword(words) {
-  let best = null;
-  for (let run = 0; run < 80; run++) {
+  let best = null; const t0 = performance.now(); // Bei sehr vielen Wörtern genügen weniger Versuche, sonst steht die Seite still.
+  for (let run = 0; run < 80 && (!run || performance.now() - t0 < 500); run++) {
     const g = new Map(), key = (x, y) => x + ',' + y, put = []; let cross = 0; const rest = shuffle(words.map((w, i) => ({ w, i }))).sort((a, b) => b.w.length - a.w.length + (Math.random() - .5) * 3);
     const lay = (o, x, y, dir) => { [...o.w].forEach((c, k) => g.set(key(x + (dir ? 0 : k), y + (dir ? k : 0)), c)); put.push({ ...o, x, y, dir }); };
     const score = (w, x, y, dir) => { const dx = dir ? 0 : 1, dy = dir ? 1 : 0; let s = 0; if (g.has(key(x - dx, y - dy)) || g.has(key(x + dx * w.length, y + dy * w.length))) return 0;
@@ -63,7 +63,7 @@ addType('search', { name: 'Wortsuche', group: 'spielen', desc: 'Versteckte Wört
   } });
 
 addType('spot', { name: 'Stelle finden', group: 'spielen', desc: 'Gesuchte Orte direkt im Bild oder auf der Karte antippen.', pic: '6,4,68,48,0,3 14,12,26,20,3 46,24,20,20,9 25,14,14,14,2,7 29,18,6,6,1,3',
-  fields: [{ k: 'image', type: 'image', label: 'Bild oder Karte', req: true }, { k: 'tol', type: 'num', label: 'Erlaubter Abstand in Prozent der Bildbreite', def: 5 }, { k: 'points', type: 'points', image: 'image', label: 'Gesuchte Stellen', min: 1, fields: [{ k: 'a', type: 'item', label: 'Was soll gefunden werden?', req: true }] }],
+  fields: [{ k: 'image', type: 'image', label: 'Bild oder Karte', req: true }, { k: 'tol', type: 'num', label: 'Erlaubter Abstand in Prozent der Bildbreite', def: 5, lo: 1, hi: 50 }, { k: 'points', type: 'points', image: 'image', label: 'Gesuchte Stellen', min: 1, fields: [{ k: 'a', type: 'item', label: 'Was soll gefunden werden?', req: true }] }],
   play(root, d, ctx) {
     const qs = shuffle(d.points); let i = 0, hit = 0, wait = false, cx = 50, cy = 50; const q = h('div.q', { 'aria-live': 'polite' }), st = h('div'), fb = h('p.note', { 'aria-live': 'polite' }, 'Tippe auf die gesuchte Stelle.'), dots = h('div'), aim = h('i.aim', { hidden: true }), img = h('img', { src: safeUrl(d.image, 'image'), alt: 'Bild, in dem Stellen gesucht werden', draggable: 'false' });
     const nx = h('button.btn.main', { type: 'button', hidden: true, onclick: () => { i++; ask(); box.focus({ preventScroll: true }); } }, 'Nächste Stelle'), ask = () => { wait = false; nx.hidden = true; fill(dots); fill(st, h('p.steps', `Stelle ${i + 1} von ${qs.length}`)); fill(q, media(qs[i].a)); fb.textContent = 'Tippe auf die gesuchte Stelle.'; };
@@ -74,7 +74,7 @@ addType('spot', { name: 'Stelle finden', group: 'spielen', desc: 'Gesuchte Orte 
   } });
 
 addType('guess', { name: 'Wort erraten', group: 'spielen', desc: 'Buchstaben raten, bevor der Turm aus Stäben abgetragen ist.', pic: '20,44,40,8,10 24,34,32,8,6 28,24,24,8,2 32,14,16,8,4 36,5,8,7,5',
-  fields: [{ k: 'lives', type: 'num', label: 'Erlaubte Fehlversuche', def: 8 }, { k: 'items', type: 'list', label: 'Wörter', add: 'Wort hinzufügen', min: 1, fields: [{ k: 'w', type: 'text', label: 'Gesuchtes Wort', req: true, check: w => letters(w) ? '' : 'Das gesuchte Wort braucht mindestens einen Buchstaben.' }, { k: 'q', type: 'item', label: 'Hinweis' }] }],
+  fields: [{ k: 'lives', type: 'num', label: 'Erlaubte Fehlversuche', def: 8, lo: 1, hi: 10, int: true }, { k: 'items', type: 'list', label: 'Wörter', add: 'Wort hinzufügen', min: 1, fields: [{ k: 'w', type: 'text', label: 'Gesuchtes Wort', req: true, check: w => letters(w) ? '' : 'Das gesuchte Wort braucht mindestens einen Buchstaben.' }, { k: 'q', type: 'item', label: 'Hinweis' }] }],
   play(root, d, ctx) {
     const ws = shuffle(d.items), max = Math.min(10, Math.max(1, Math.round(d.lives) || 8)); let i = 0, hit = 0, key = () => { };
     const next = () => { const W = squash(ws[i].w).replace(/ß/g, 'ẞ').toUpperCase(), used = new Set(), extra = [...new Set([...W].filter(c => /[\p{L}\p{N}]/u.test(c) && !/[A-ZÄÖÜẞ]/.test(c)))]; let miss = 0, over = false;
@@ -90,9 +90,12 @@ addType('guess', { name: 'Wort erraten', group: 'spielen', desc: 'Buchstaben rat
 addType('memo', { name: 'Memo', group: 'spielen', desc: 'Verdeckte Karten umdrehen und Paare finden.', pic: '6,6,15,20,4 24,6,15,20,5 42,6,15,20,4 60,6,15,20,4 6,30,15,20,4 24,30,15,20,4 42,30,15,20,5 60,30,15,20,4',
   fields: [{ k: 'pairs', type: 'list', label: 'Paare', add: 'Paar hinzufügen', min: 2, fields: [{ k: 'a', type: 'item', label: 'Karte 1', req: true }, { k: 'b', type: 'item', label: 'Karte 2', help: 'Leer lassen für zwei gleiche Karten' }] }],
   play(root, d, ctx) {
-    const cs = shuffle(d.pairs.flatMap(p => { const b = hasItem(p.b) ? p.b : p.a, k = [itemKey(p.a), itemKey(b)]; return [{ it: p.a, me: k[0], mate: k[1] }, { it: b, me: k[1], mate: k[0] }]; })); let open = [], moves = 0, found = 0, t = 0; const info = h('p.note', { 'aria-live': 'polite' }, 'Decke zwei Karten auf.');
+    const cs = shuffle(d.pairs.flatMap(p => [p.a, hasItem(p.b) ? p.b : p.a]).map(it => ({ it, me: itemKey(it) })));
+    /* Noch nicht gefundene Paare. Kommt eine Karte in mehreren Paaren vor, zählt jede passende, und jedes Paar genau einmal. So geht das Spiel immer auf. */
+    const todo = d.pairs.map(p => [itemKey(p.a), itemKey(hasItem(p.b) ? p.b : p.a)]), take = (x, y) => { const i = todo.findIndex(([a, b]) => (a === x && b === y) || (a === y && b === x)); if (i >= 0) todo.splice(i, 1); return i >= 0; };
+    let open = [], moves = 0, found = 0, t = 0; const info = h('p.note', { 'aria-live': 'polite' }, 'Decke zwei Karten auf.');
     const hide = () => { open.forEach(c => { c.el.classList.remove('open'); c.el.setAttribute('aria-label', 'Verdeckte Karte'); }); open = []; };
     const flip = c => { if (c.done || open.includes(c)) return; if (open.length === 2) { hide(); t++; } open.push(c); c.el.classList.add('open'); c.el.setAttribute('aria-label', itemText(c.it)); const it = norm(c.it); if (it.aud) playSound(it.aud); else if (it.say) speak(it.t, it.say);
-      if (open.length < 2) return; moves++; const [a, b] = open; if (a.mate === b.me && b.mate === a.me) { a.done = b.done = true; [a, b].forEach(x => x.el.classList.add('done')); open = []; info.textContent = 'Ein Paar!'; if (++found === cs.length / 2) ctx.done({ ok: 1, total: 1, end: true, text: `Alle Paare in ${moves} Zügen gefunden.` }); } else { info.textContent = `${moves} ${moves === 1 ? 'Zug' : 'Züge'} bisher.`; const my = ++t; ctx.after(1500, () => { if (my === t) hide(); }); } };
-    fill(root, info, h('div.memo', cs.map(c => c.el = h('div.mcard', { tabindex: 0, role: 'button', 'aria-label': 'Verdeckte Karte', onclick: () => flip(c), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(c); } } }, h('div.back'), h('div.front', media(c.it))))));
+      if (open.length < 2) return; moves++; const [a, b] = open; if (take(a.me, b.me)) { a.done = b.done = true; [a, b].forEach(x => x.el.classList.add('done')); open = []; info.textContent = 'Ein Paar!'; if (++found === cs.length / 2) ctx.done({ ok: 1, total: 1, end: true, text: `Alle Paare in ${moves} Zügen gefunden.` }); } else { info.textContent = `${moves} ${moves === 1 ? 'Zug' : 'Züge'} bisher.`; const my = ++t; ctx.after(1500, () => { if (my === t) hide(); }); } };
+    fill(root, info, h('div.memo', cs.map(c => c.el = h('div.mcard', { tabindex: 0, role: 'button', 'aria-label': 'Verdeckte Karte', onclick: () => flip(c), onkeydown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); flip(c); } } }, h('div.back'), h('div.front', media(c.it))))));
   } });

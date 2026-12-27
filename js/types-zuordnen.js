@@ -23,7 +23,7 @@ function assign(root, ctx, { cards, layout, correct, total, single }) {
   const at = {}, marks = {}, order = shuffle(Object.keys(cards));
   const mk = id => { const c = card(cards[id], id); const m = markCls(marks[id]); if (m) c.classList.add(m); return c; };
   const inZone = key => order.filter(id => at[id] === key).map(mk);
-  const draw = () => { const rest = order.filter(id => at[id] == null); fill(root, layout(inZone), h('div.pool.dock', { 'data-drop': '', tabindex: 0, 'aria-label': 'Vorrat' }, rest.length ? rest.map(mk) : h('p.empty', 'Alle Karten sind verteilt.'))); };
+  const draw = () => { const rest = order.filter(id => at[id] == null); fill(root, layout(inZone), h('div.pool.dock', { role: 'group', 'data-drop': '', tabindex: 0, 'aria-label': 'Vorrat' }, rest.length ? rest.map(mk) : h('p.empty', 'Alle Karten sind verteilt.'))); };
   dnd(root, ctx, (id, key) => { if (single && key) order.forEach(o => { if (at[o] === key) { delete at[o]; delete marks[o]; } }); if (key) at[id] = key; else delete at[id]; delete marks[id]; draw(); });
   ctx.check(() => { let ok = 0; order.forEach(id => { delete marks[id]; if (at[id] != null) { marks[id] = correct(id, at[id]); if (marks[id]) ok++; } }); draw(); const n = total ?? order.length, set = order.filter(id => at[id] != null).length; return { ok, total: n, bad: set - ok, open: Math.max(0, n - set) }; });
   draw();
@@ -42,7 +42,7 @@ addType('imagemap', { name: 'Bild beschriften', group: 'zuordnen', desc: 'Begrif
   play(root, d, ctx) {
     const cards = {}; d.points.forEach((p, i) => cards['p' + i] = p.a);
     assign(root, ctx, { cards, single: true, correct: (id, k) => itemKey(d.points[+k.slice(1)].a) === itemKey(cards[id]),
-      layout: z => h('div.imgbox', h('img', { src: safeUrl(d.image, 'image'), alt: 'Bild zum Beschriften', draggable: 'false' }), d.points.map((p, i) => { const c = z('n' + i); return h('div.pin', { 'data-drop': 'n' + i, 'data-single': true, tabindex: 0, 'aria-label': 'Stelle ' + (i + 1), class: c.length ? 'full' : '', style: { left: p.x + '%', top: p.y + '%' } }, c.length ? c : String(i + 1)); })) });
+      layout: z => h('div.imgbox', h('img', { src: safeUrl(d.image, 'image'), alt: 'Bild zum Beschriften', draggable: 'false' }), d.points.map((p, i) => { const c = z('n' + i); return h('div.pin', { role: 'group', 'data-drop': 'n' + i, 'data-single': true, tabindex: 0, 'aria-label': 'Stelle ' + (i + 1), class: c.length ? 'full' : '', style: { left: p.x + '%', top: p.y + '%' } }, c.length ? c : String(i + 1)); })) });
   } });
 
 addType('matchtable', { name: 'Tabelle ordnen', group: 'zuordnen', desc: 'Durcheinandergeratene Felder an ihren Platz in der Tabelle bringen.', pic: '6,6,20,10,7 30,6,20,10,7 54,6,20,10,7 6,20,20,10,5 30,20,20,10,0 54,20,20,10,3 6,34,20,10,5 30,34,20,10,4 54,34,20,10,0',
@@ -68,8 +68,8 @@ addType('uncover', { name: 'Bild aufdecken', group: 'zuordnen', desc: 'Felder de
   } });
 
 addType('timeline', { name: 'Zahlenstrahl', group: 'ordnen', desc: 'Ereignisse, Zahlen oder Größen auf einer Achse eintragen.', pic: '4,38,72,4,7 10,34,3,12,7 32,34,3,12,7 54,34,3,12,7 70,34,3,12,7 14,8,18,12,2 38,20,18,10,10 56,6,18,12,3',
-  fields: [{ k: 'min', type: 'num', label: 'Anfang der Achse', def: 0 }, { k: 'max', type: 'num', label: 'Ende der Achse', def: 100 }, { k: 'step', type: 'num', label: 'Abstand der Teilstriche', def: 10 }, { k: 'tol', type: 'num', label: 'Erlaubte Abweichung', def: 2 }, { k: 'unit', type: 'text', label: 'Einheit (freiwillig)' },
-    { k: 'items', type: 'list', label: 'Einträge', add: 'Eintrag hinzufügen', min: 2, fields: [{ k: 'a', type: 'item', label: 'Karte', req: true }, { k: 'v', type: 'num', label: 'Richtiger Wert', req: true }] }],
+  fields: [{ k: 'min', type: 'num', label: 'Anfang der Achse', def: 0, need: true }, { k: 'max', type: 'num', label: 'Ende der Achse', def: 100, need: true }, { k: 'step', type: 'num', label: 'Abstand der Teilstriche', def: 10, lo: 0 }, { k: 'tol', type: 'num', label: 'Erlaubte Abweichung', def: 2, lo: 0 }, { k: 'unit', type: 'text', label: 'Einheit (freiwillig)' },
+    { k: 'items', type: 'list', label: 'Einträge', add: 'Eintrag hinzufügen', min: 2, guard: (v, d) => { const x = v.find(x => x.v != null && d.min != null && d.max != null && (x.v < d.min || x.v > d.max)); return x ? `Der Wert ${x.v.toLocaleString('de-DE')} liegt nicht auf der Achse. Verlängere die Achse oder ändere den Wert.` : ''; }, fields: [{ k: 'a', type: 'item', label: 'Karte', req: true }, { k: 'v', type: 'num', label: 'Richtiger Wert', req: true }] }],
   play(root, d, ctx) {
     const { min, max } = d, span = max - min; if (!(span > 0)) throw Error('Achse'); const at = {}, marks = {}, order = shuffle(d.items.map((_, i) => 'e' + i)), cards = Object.fromEntries(d.items.map((x, i) => ['e' + i, x.a]));
     const dec = Math.max(0, ...d.items.map(x => (String(x.v).split('.')[1] || '').length)), prec = span <= 5 && !dec ? 2 : dec, unit = d.unit ? ' ' + d.unit : ''; const year = min >= 1000 && max <= 2200 && !dec;
@@ -78,8 +78,8 @@ addType('timeline', { name: 'Zahlenstrahl', group: 'ordnen', desc: 'Ereignisse, 
     const mk = (id, on) => { const c = card(cards[id], id); const m = markCls(marks[id]); if (m) c.classList.add(m); if (on) { c.setAttribute('aria-label', `${itemText(cards[id])}, steht bei ${fmt(at[id])}. Mit Pfeiltasten verschieben.`); c.append(h('b.val', fmt(at[id]))); ctx.on(c, 'keydown', e => { const s = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (s) { e.preventDefault(); at[id] = round(at[id] + s * (e.shiftKey ? step : Math.max(10 ** -prec, +(span / 200).toFixed(prec)))); delete marks[id]; ctx.clear(); draw(); root.querySelector(`[data-drag="${id}"]`)?.focus({ preventScroll: true }); } }); } return c; };
     const draw = () => { const placed = order.filter(i => at[i] != null).sort((a, b) => at[a] - at[b]), ends = []; const keep = root.querySelector('.scroll')?.scrollLeft || 0;
       const ev = placed.map(id => { const x = (at[id] - min) / span * 100; let l = ends.findIndex(e => x - e > 17); if (l < 0) l = ends.length; ends[l] = x; return h('div.stem', { style: { left: x + '%', '--lane': l } }, mk(id, true)); });
-      fill(root, h('div.scroll', h('div.axis', { 'data-drop': 'axis', 'data-free': true, tabindex: 0, 'aria-label': 'Achse', style: { '--lanes': Math.max(2, ends.length) } }, h('div.line', Array.from({ length: n + 1 }, (_, i) => h('span.tick', { style: { left: i * step / span * 100 + '%' } }, n <= 12 || i % Math.ceil(n / 10) === 0 ? h('small', fmt(+(min + i * step).toFixed(6))) : null)), ev))),
-        h('div.pool.dock', { 'data-drop': '', 'aria-label': 'Vorrat' }, order.filter(i => at[i] == null).map(i => mk(i)), placed.length === order.length && h('p.empty', 'Alle Karten sind eingetragen. Zum Verschieben ziehen oder Pfeiltasten benutzen.')));
+      fill(root, h('div.scroll', h('div.axis', { role: 'group', 'data-drop': 'axis', 'data-free': true, tabindex: 0, 'aria-label': 'Achse', style: { '--lanes': Math.max(2, ends.length) } }, h('div.line', Array.from({ length: n + 1 }, (_, i) => h('span.tick', { style: { left: i * step / span * 100 + '%' } }, n <= 12 || i % Math.ceil(n / 10) === 0 ? h('small', fmt(+(min + i * step).toFixed(6))) : null)), ev))),
+        h('div.pool.dock', { role: 'group', 'data-drop': '', 'aria-label': 'Vorrat' }, order.filter(i => at[i] == null).map(i => mk(i)), placed.length === order.length && h('p.empty', 'Alle Karten sind eingetragen. Zum Verschieben ziehen oder Pfeiltasten benutzen.')));
       root.querySelector('.scroll').scrollLeft = keep; };
     dnd(root, ctx, (id, key, ev) => { delete marks[id]; if (!key) delete at[id]; else { const r = root.querySelector('.line').getBoundingClientRect(); at[id] = round(ev && ev.clientX ? min + (ev.clientX - r.left) / r.width * span : (min + max) / 2); } draw(); });
     ctx.check(() => { let ok = 0; order.forEach(id => { if (at[id] == null) return; marks[id] = Math.abs(at[id] - d.items[+id.slice(1)].v) <= (d.tol || 0) + 1e-9; if (marks[id]) ok++; }); draw(); const set = order.filter(id => at[id] != null).length; return { ok, total: order.length, bad: set - ok, open: order.length - set }; });
@@ -91,18 +91,19 @@ addType('order', { name: 'Reihenfolge', group: 'ordnen', desc: 'Karten in die ri
   play(root, d, ctx) {
     const cards = d.items.map(x => x.a); let o = shuffleHard(cards.map((_, i) => i)), marks = null;
     const move = (from, to) => { if (to < 0 || to >= o.length) return; const [x] = o.splice(from, 1); o.splice(to, 0, x); marks = null; ctx.clear(); draw(); };
+    const step = (from, to) => { move(from, to); const [up, down] = root.querySelectorAll('.sort li')[to].querySelectorAll('.updown button'), b = to < from ? up : down; (b.disabled ? (b === up ? down : up) : b).focus({ preventScroll: true }); };
     const draw = () => fill(root, h('ol.sort', o.map((c, i) => { const id = 'o' + c, m = marks && markCls(marks[i]);
-      return h('li', { class: m || '' }, h('span.no', String(i + 1)), card(cards[c], id, { 'data-drop': id }), h('span.updown', h('button.btn.mini', { type: 'button', disabled: !i, 'aria-label': 'Nach oben', onclick: () => move(i, i - 1) }, '▲'), h('button.btn.mini', { type: 'button', disabled: i === o.length - 1, 'aria-label': 'Nach unten', onclick: () => move(i, i + 1) }, '▼'))); })));
+      return h('li', { class: m || '' }, h('span.no', String(i + 1)), card(cards[c], id, { 'data-drop': id }), h('span.updown', h('button.btn.mini', { type: 'button', disabled: !i, 'aria-label': 'Nach oben', onclick: () => step(i, i - 1) }, '▲'), h('button.btn.mini', { type: 'button', disabled: i === o.length - 1, 'aria-label': 'Nach unten', onclick: () => step(i, i + 1) }, '▼'))); })));
     dnd(root, ctx, (a, b) => { if (b) move(o.indexOf(+a.slice(1)), o.indexOf(+b.slice(1))); });
     ctx.check(() => { marks = o.map((c, i) => itemKey(cards[c]) === itemKey(cards[i])); draw(); const ok = marks.filter(Boolean).length; return { ok, total: o.length, bad: o.length - ok }; });
     draw();
   } });
 
 addType('estimate', { name: 'Schätzfrage', group: 'ordnen', desc: 'Werte mit dem Regler schätzen. Je näher dran, desto mehr Punkte.', pic: '4,30,72,5,0 4,30,44,5,10 42,22,12,20,7,3 10,8,8,8,3 60,8,14,8,2',
-  fields: [{ k: 'items', type: 'list', label: 'Fragen', add: 'Frage hinzufügen', min: 1, fields: [{ k: 'q', type: 'item', label: 'Frage', req: true }, { k: 'v', type: 'num', label: 'Richtiger Wert', req: true }, { k: 'min', type: 'num', label: 'Regler von', def: 0 }, { k: 'max', type: 'num', label: 'Regler bis', def: 100 }, { k: 'unit', type: 'text', label: 'Einheit' }] }],
+  fields: [{ k: 'items', type: 'list', label: 'Fragen', add: 'Frage hinzufügen', min: 1, fields: [{ k: 'q', type: 'item', label: 'Frage', req: true }, { k: 'v', type: 'num', label: 'Richtiger Wert', req: true }, { k: 'min', type: 'num', label: 'Regler von', def: 0, need: true }, { k: 'max', type: 'num', label: 'Regler bis', def: 100, need: true }, { k: 'unit', type: 'text', label: 'Einheit' }] }],
   play(root, d, ctx) {
     let i = 0, pts = 0; const f = (x, u) => x.toLocaleString('de-DE', { maximumFractionDigits: 3 }) + (u ? ' ' + u : '');
-    const next = () => { const q = d.items[i], lo = Math.min(q.min, q.v), hi = Math.max(q.max, q.v), whole = [q.v, lo, hi].every(Number.isInteger) && hi - lo >= 10;
+    const next = () => { const q = d.items[i], lo = Math.min(q.min ?? 0, q.v), top = Math.max(q.max ?? 100, q.v), hi = top > lo ? top : lo + 10, whole = [q.v, lo, hi].every(Number.isInteger) && hi - lo >= 10;
       const out = h('output.big'), r = h('input', { type: 'range', min: lo, max: hi, step: whole ? 1 : (hi - lo) / 500, 'aria-label': 'Schätzwert' }); r.value = (lo + hi) / 2; const upd = () => out.textContent = f(+r.value, q.unit); r.addEventListener('input', upd); upd();
       const fb = h('p.note', { 'aria-live': 'polite' }), wrap = h('div.range', r); const go = h('button.btn.main', { type: 'button', onclick: () => { const off = Math.abs(r.value - q.v) / (hi - lo), p = off < .005 ? 100 : Math.max(0, Math.round(100 - off * 250)); pts += p; r.disabled = true;
         wrap.append(h('i.truth', { style: { left: `calc(${(q.v - lo) / (hi - lo)} * (100% - 28px) + 14px)` } })); fb.textContent = `Richtig ist ${f(q.v, q.unit)}. Das gibt ${p} von 100 Punkten.`; i++;
