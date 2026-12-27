@@ -9,7 +9,7 @@ const desktop = info => test.skip(!['chromium', 'firefox', 'webkit'].includes(in
 /** Misst im Browser: Überbreite der Seite, abgeschnittene Bedienelemente, zu kleine Ziele (WCAG 2.5.8: 24 px, oder genug Abstand). */
 const measure = p => p.evaluate(() => {
   const out = [], W = document.documentElement.clientWidth, name = e => `${e.tagName}.${e.className} „${(e.getAttribute('aria-label') || e.textContent || '').trim().slice(0, 30)}“`;
-  const over = document.documentElement.scrollWidth - W; if (over > 0) out.push(`Seite ${over} px zu breit`);
+  const over = document.documentElement.scrollWidth - W; if (over > 0) out.push(`Seite ${over} px zu breit, Verdacht: ${[...document.querySelectorAll('main *')].filter(e => e.getBoundingClientRect().right > W || (e.scrollWidth > e.clientWidth + 1 && e.clientWidth)).slice(0, 12).map(e => `${e.tagName}.${e.className.baseVal ?? e.className} ${Math.round(e.getBoundingClientRect().right)} ${e.scrollWidth}/${e.clientWidth}`).join(', ')}`);
   const clips = e => { for (let x = e.parentElement; x && x !== document.body; x = x.parentElement) { const o = getComputedStyle(x).overflowX; if (o === 'auto' || o === 'scroll') return true; } return false; };
   const ctl = [...document.querySelectorAll('#top a, #foot a, main button, main a, main input, main select, main textarea, main summary, main [role=button], main [role=radio], main [role=checkbox]')].filter(e => e.offsetParent && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden' && !(e.type === 'file') && !(e.closest('.rod.taken')));
   const box = ctl.map(e => [e, (e.matches('input[type=checkbox],input[type=radio]') ? e.closest('label') || e : e).getBoundingClientRect()]);
