@@ -7,7 +7,7 @@ addType('cards', { name: 'Karten beantworten', group: 'schreiben', desc: 'Zu jed
     fill(root, h('div.answer-cards', items.map((x, i) => h('label.acard', media(x.q), ins[i])))); ctx.check(() => checkInputs(ins, items.map(x => x.a), d.strict));
   } });
 function blank(ctx, label, size) { const i = h('input.in', { type: 'text', 'aria-label': 'Antwort: ' + label, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' }); if (size) i.size = size; i.addEventListener('input', () => { i.classList.remove('ok', 'bad'); ctx.clear(); }); return i; }
-function checkInputs(ins, sol, strict) { let ok = 0; ins.forEach((x, i) => { const g = matches(x.value, sol[i], strict); x.classList.remove('ok', 'bad'); x.classList.add(g ? 'ok' : 'bad'); if (g) ok++; }); return { ok, total: ins.length }; }
+function checkInputs(ins, sol, strict) { let ok = 0, open = 0; ins.forEach((x, i) => { x.classList.remove('ok', 'bad'); if (!squash(x.value)) return open++; const g = matches(x.value, sol[i], strict); x.classList.add(g ? 'ok' : 'bad'); if (g) ok++; }); return { ok, total: ins.length, bad: ins.length - ok - open, open }; }
 /** Zerlegt "Text [Lösung|Variante] Text" in Text- und Lückenstücke. */
 const parseGaps = s => String(s).split(/(\[[^\[\]\n]+\])/).filter(x => x !== '').map(x => /^\[.+\]$/.test(x) ? { gap: x.slice(1, -1) } : { text: x });
 

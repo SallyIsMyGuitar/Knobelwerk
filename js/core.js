@@ -130,6 +130,24 @@ async function keepStorage() {
 }
 const isPersisted = async () => { try { return await navigator.storage.persisted(); } catch { return false; } };
 
+/* ---------- Entwürfe aus dem Editor: eigene Datenbank, damit der Speicher der Übungen unverändert bleibt ---------- */
+const Drafts = {
+  all: {}, db: null,
+  async init() {
+    try {
+      this.db = await new Promise((ok, no) => { const r = indexedDB.open('knobelwerk-entwuerfe', 1); r.onupgradeneeded = () => r.result.createObjectStore('drafts'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+      const os = this.db.transaction('drafts').objectStore('drafts'), q = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+      const [k, v] = await Promise.all([q(os.getAllKeys()), q(os.getAll())]); k.forEach((x, i) => this.all[x] = v[i]);
+    } catch (e) { console.warn(e); }
+  },
+  /** Liefert false, wenn der Browser den Entwurf nicht festhalten kann. */
+  async put(key, val) {
+    if (val === undefined) delete this.all[key]; else this.all[key] = val;
+    if (!this.db) return false;
+    try { await new Promise((ok, no) => { const t = this.db.transaction('drafts', 'readwrite'), s = t.objectStore('drafts'); val === undefined ? s.delete(key) : s.put(val, key); t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error); }); return true; } catch (e) { console.warn(e); return false; }
+  },
+};
+
 /* ---------- Eingegebene Texte: je Übung ein Eintrag im localStorage ---------- */
 const Notes = {
   pre: 'knobelwerk-text-',

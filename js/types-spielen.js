@@ -34,7 +34,7 @@ addType('crossword', { name: 'Kreuzworträtsel', group: 'spielen', desc: 'Wörte
       grid.append(h('div.cell', { style: { 'grid-column': x + 1, 'grid-row': y + 1 } }, o.n && h('small', String(o.n)), o.i)); }
     const list = dir => { const l = cw.words.filter(w => w.dir === dir); return l.length > 0 && h('div', h('h3', dir ? 'Senkrecht' : 'Waagerecht'), h('ul', l.map(w => h('li', h('button', { type: 'button', 'data-k': w.n + '/' + w.dir, onclick: () => goTo(w, 0) }, h('b', w.n + ' '), itemText(d.items[w.i].q), ` (${w.w.length})`))))); };
     fill(root, line, h('div.cw-wrap', h('div.scroll', grid), h('div.clues', list(0), list(1)))); show();
-    ctx.check(() => { let ok = 0; Object.values(cells).forEach(o => { o.i.parentNode.classList.remove('ok', 'bad'); if (o.i.value) o.i.parentNode.classList.add(o.i.value === o.c ? 'ok' : 'bad'); }); cw.words.forEach(w => { if ([...w.w].every((c, k) => cells[posOf(w, k)].i.value === c)) ok++; }); return { ok, total: cw.words.length }; });
+    ctx.check(() => { let ok = 0, bad = 0; Object.values(cells).forEach(o => { o.i.parentNode.classList.remove('ok', 'bad'); if (o.i.value) o.i.parentNode.classList.add(o.i.value === o.c ? 'ok' : 'bad'); }); cw.words.forEach(w => { if ([...w.w].every((c, k) => cells[posOf(w, k)].i.value === c)) ok++; else if ([...w.w].some((c, k) => { const v = cells[posOf(w, k)].i.value; return v && v !== c; })) bad++; }); return { ok, total: cw.words.length, bad, open: cw.words.length - ok - bad }; });
   } });
 
 function buildSearch(words, diag) {

@@ -14,12 +14,13 @@ Damit Links und QR-Codes für andere funktionieren, den Ordner auf einen beliebi
 - `js/types-*.js`: die Werkzeuge, nach Bereichen getrennt
 - `js/editor.js`: Editor, entsteht aus der Feldbeschreibung `fields` des Werkzeugs
 - `js/samples.js`, `js/samples2.js`, `js/samples3.js`: Beispielübungen, Fächer, Stufen
+- `js/keywords.js`: Suchwörter für die Werkzeugsuche
 - `js/app.js`: Seiten und Navigation
 - `manifest.webmanifest`, `icons/`: Knobelwerk als App auf dem Home-Bildschirm
 - `tests/`: automatischer Test im Browser
 
 Neues Werkzeug: `addType('id', { name, group, desc, pic, fields, play(root, data, ctx) })` aufrufen. Der Editor ist dann schon da.
-Für die Startseite außerdem ein Beispiel in `samples.js` ergänzen.
+Für die Startseite außerdem ein Beispiel in `samples.js` ergänzen und passende Suchwörter in `keywords.js` eintragen.
 
 ## Testen
 

@@ -13,7 +13,7 @@ function mountPlayer(box, app, opt = {}) {
       on: (t, ev, f, o) => t.addEventListener(ev, f, { signal: ctx.signal, ...o }),
       every: (ms, f) => { const i = setInterval(f, ms); ctx.signal.addEventListener('abort', () => clearInterval(i)); return () => clearInterval(i); },
       after: (ms, f) => { const i = setTimeout(f, ms); ctx.signal.addEventListener('abort', () => clearTimeout(i)); },
-      /** Knopf „Lösung prüfen“. fn liefert {ok, total}. */
+      /** Knopf „Lösung prüfen“. fn liefert {ok, total} und, wenn die Übung es weiß, bad (falsch und markiert) und open (noch leer). */
       check: (fn, label = 'Lösung prüfen') => { actions.prepend(h('button.btn.main', { type: 'button', onclick: () => ctx.done(fn()) }, label)); },
       edit: opt.edit, key,
       /** Inhalt vollständig angesehen: zählt als erledigt, ohne Ergebnisanzeige. */
@@ -25,9 +25,9 @@ function mountPlayer(box, app, opt = {}) {
       done: r => {
         if (mine !== round) return; const all = r.ok >= r.total, n = Math.max(1, r.total);
         const bar = h('div.score', { 'aria-hidden': 'true' }); for (let i = 0; i < Math.min(n, 40); i++) bar.append(h('i', { class: i < Math.round(r.ok / n * Math.min(n, 40)) ? 'hit' : '', style: { '--i': i } }));
-        fill(result, bar, h('p', h('strong', r.text || (all ? app.success || 'Alles richtig!' : `${r.ok} von ${r.total} richtig.`)), !all && !r.text ? ' Korrigiere die markierten Stellen und prüfe noch einmal.' : ''),
+        fill(result, bar, h('p', h('strong', r.text || (all ? app.success || 'Alles richtig!' : `${r.ok} von ${r.total} richtig.`)), !all && !r.text ? ' ' + whatNext(r) : ''),
           r.end && h('button.btn', { type: 'button', onclick: start }, 'Noch einmal spielen'));
-        result.className = 'result on ' + (all ? 'good' : 'part'); if (all || r.end) opt.onDone?.(r);
+        result.className = 'result on ' + (all ? 'good' : !r.text && r.bad === 0 ? 'open' : 'part'); if (all || r.end) opt.onDone?.(r);
         result.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
       },
     };
@@ -35,6 +35,7 @@ function mountPlayer(box, app, opt = {}) {
     fill(actions, hint && h('button.btn', { type: 'button', onclick: e => { hint.hidden = !hint.hidden; e.target.textContent = hint.hidden ? 'Tipp zeigen' : 'Tipp ausblenden'; } }, 'Tipp zeigen'),
       type.keeps ? h('button.btn', { type: 'button', onclick: () => { if (!confirm('Alle Eingaben in dieser Übung löschen?')) return; notes = {}; if (key) Notes.remove(key); start(); } }, 'Eingaben löschen') : !type.info && h('button.btn', { type: 'button', onclick: start }, 'Neu starten'),
       document.fullscreenEnabled && !opt.inner && h('button.btn', { type: 'button', onclick: () => document.fullscreenElement ? document.exitFullscreen() : box.requestFullscreen() }, 'Vollbild'));
+    const marks = new MutationObserver(() => showMarks(stage)); marks.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); ctx.signal.addEventListener('abort', () => marks.disconnect());
     box.classList.add('player'); box.classList.toggle('inner', !!opt.inner);
     fill(box, h('div.p-head', h(opt.h || 'h1', app.title), app.task && h('p', app.task)), stage, result, hint, actions);
     try { type.play(stage, clone(app.data), ctx); } catch (e) { console.error(e); fill(stage, h('p.empty', 'Diese Übung ist unvollständig. Öffne sie im Editor und ergänze die fehlenden Angaben.')); }
@@ -43,11 +44,32 @@ function mountPlayer(box, app, opt = {}) {
   return { stop: () => { round++; ac.abort(); stopSound(); } };
 }
 
+/** Sagt nach dem Prüfen, was falsch und was noch offen ist. Von Markierungen ist nur die Rede, wenn es welche gibt. */
+function whatNext({ bad = 0, open = 0 }) {
+  const wrong = bad === 1 ? 'Eine Stelle ist falsch und markiert' : bad ? `${bad} Stellen sind falsch und markiert` : '';
+  const empty = open === 1 ? (bad ? 'eine ist noch offen' : 'Eine Stelle ist noch offen') : open ? (bad ? `${open} sind noch offen` : `${open} Stellen sind noch offen`) : '';
+  return [wrong, empty].filter(Boolean).join(', ') + (bad || open ? '.' : 'Prüfe noch einmal, was fehlt.');
+}
+/** Richtig und falsch nie nur über die Farbe zeigen: Karten und Antworten bekommen Haken oder Kreuz samt Text für Screenreader, Eingabefelder aria-invalid. */
+function showMarks(stage) {
+  for (const [cls, word] of [['ok', 'richtig'], ['bad', 'falsch']])
+    stage.querySelectorAll(`.card.${cls}, .pair.${cls}>.card:nth-child(2), .sort li.${cls}>.card, .choice.${cls}`).forEach(el => {
+      if (el.querySelector(':scope>.verdict')) return;
+      el.append(h('span.verdict', { class: cls }, h('span.sr', word)));
+      if (el.hasAttribute('aria-label')) el.setAttribute('aria-label', `${el.getAttribute('aria-label')} (${word})`);
+    });
+  stage.querySelectorAll('.in, .cell input').forEach(el => { const m = el.matches('.in') ? el : el.parentNode; if (m.classList.contains('bad')) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid'); });
+}
+
 /** Karten ziehen oder antippen: erst Karte, dann Ziel. Funktioniert auch mit Tastatur. */
 function dnd(root, ctx, onDrop) {
   let sel = null, drag = null, block = false;
   const skip = t => t.closest('.mini, input, select, iframe');
-  const mark = id => { sel = id; root.querySelectorAll('[data-drag]').forEach(e => e.classList.toggle('sel', e.dataset.drag === id)); root.classList.toggle('picking', id != null); };
+  const mark = id => { sel = id; root.querySelectorAll('[data-drag]').forEach(e => e.classList.toggle('sel', e.dataset.drag === id)); 
+    root.classList.toggle('picking', id != null);
+    /* Als Ziel gilt alles, wo Ablegen etwas ändert: nicht die Karte selbst und nicht das Feld, in dem sie schon liegt. */
+    const el = id != null && root.querySelector(`[data-drag="${id}"]`), home = el && el.parentElement.closest('[data-drop]');
+    root.querySelectorAll('[data-drop]').forEach(z => z.classList.toggle('target', !!el && z !== el && (z !== home || z.dataset.free != null) && !(z.matches('.pair .card')))); };
   const drop = (id, key, ev) => { mark(null); ctx.clear(); onDrop(id, key, ev); root.querySelector(`[data-drag="${id}"]`)?.focus({ preventScroll: true }); };
   ctx.on(root, 'pointerdown', e => { if (e.button || skip(e.target)) return; const el = e.target.closest('[data-drag]'); if (el && !el.dataset.locked) drag = { el, id: el.dataset.drag, x: e.clientX, y: e.clientY }; });
   ctx.on(window, 'pointermove', e => {

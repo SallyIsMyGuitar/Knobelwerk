@@ -14,7 +14,7 @@ addType('pairs', { name: 'Paare verbinden', group: 'zuordnen', desc: 'Zwei Karte
       links.length > 0 && h('div.linked', links.map(l => h('div.pair', { class: markCls(marks.get(l)) }, mk(l[0]), mk(l[1]), h('button.btn.mini', { type: 'button', 'aria-label': 'Paar trennen', onclick: () => { free(l[0]); ctx.clear(); draw(); } }, 'Trennen')))),
       h('div.pool', { 'data-drop': 'pool' }, order.filter(id => !used.includes(id)).map(mk), used.length === order.length && h('p.empty', 'Alle Karten sind verbunden.'))); };
     dnd(root, ctx, (a, b) => { free(a); if (b !== 'pool' && a !== b) { free(b); links.push([a, b]); } draw(); });
-    ctx.check(() => { let ok = 0; links.forEach(l => { const g = good(...l); marks.set(l, g); if (g) ok++; }); draw(); return { ok: Math.max(0, ok - links.filter(l => l.some(x => x[0] === 'x')).length), total: d.pairs.length }; });
+    ctx.check(() => { let ok = 0; links.forEach(l => { const g = good(...l); marks.set(l, g); if (g) ok++; }); draw(); const bad = links.length - ok; return { ok: Math.max(0, ok - links.filter(l => l.some(x => x[0] === 'x')).length), total: d.pairs.length, bad, open: Math.max(0, d.pairs.length - links.length) }; });
     draw();
   } });
 
@@ -25,7 +25,7 @@ function assign(root, ctx, { cards, layout, correct, total, single }) {
   const inZone = key => order.filter(id => at[id] === key).map(mk);
   const draw = () => { const rest = order.filter(id => at[id] == null); fill(root, layout(inZone), h('div.pool.dock', { 'data-drop': '', tabindex: 0, 'aria-label': 'Vorrat' }, rest.length ? rest.map(mk) : h('p.empty', 'Alle Karten sind verteilt.'))); };
   dnd(root, ctx, (id, key) => { if (single && key) order.forEach(o => { if (at[o] === key) { delete at[o]; delete marks[o]; } }); if (key) at[id] = key; else delete at[id]; delete marks[id]; draw(); });
-  ctx.check(() => { let ok = 0; order.forEach(id => { delete marks[id]; if (at[id] != null) { marks[id] = correct(id, at[id]); if (marks[id]) ok++; } }); draw(); return { ok, total: total ?? order.length }; });
+  ctx.check(() => { let ok = 0; order.forEach(id => { delete marks[id]; if (at[id] != null) { marks[id] = correct(id, at[id]); if (marks[id]) ok++; } }); draw(); const n = total ?? order.length, set = order.filter(id => at[id] != null).length; return { ok, total: n, bad: set - ok, open: Math.max(0, n - set) }; });
   draw();
 }
 
@@ -78,11 +78,11 @@ addType('timeline', { name: 'Zahlenstrahl', group: 'ordnen', desc: 'Ereignisse, 
     const mk = (id, on) => { const c = card(cards[id], id); const m = markCls(marks[id]); if (m) c.classList.add(m); if (on) { c.setAttribute('aria-label', `${itemText(cards[id])}, steht bei ${fmt(at[id])}. Mit Pfeiltasten verschieben.`); c.append(h('b.val', fmt(at[id]))); ctx.on(c, 'keydown', e => { const s = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (s) { e.preventDefault(); at[id] = round(at[id] + s * (e.shiftKey ? step : Math.max(10 ** -prec, +(span / 200).toFixed(prec)))); delete marks[id]; ctx.clear(); draw(); root.querySelector(`[data-drag="${id}"]`)?.focus({ preventScroll: true }); } }); } return c; };
     const draw = () => { const placed = order.filter(i => at[i] != null).sort((a, b) => at[a] - at[b]), ends = []; const keep = root.querySelector('.scroll')?.scrollLeft || 0;
       const ev = placed.map(id => { const x = (at[id] - min) / span * 100; let l = ends.findIndex(e => x - e > 17); if (l < 0) l = ends.length; ends[l] = x; return h('div.stem', { style: { left: x + '%', '--lane': l } }, mk(id, true)); });
-      fill(root, h('div.scroll', h('div.axis', { 'data-drop': 'axis', tabindex: 0, 'aria-label': 'Achse', style: { '--lanes': Math.max(2, ends.length) } }, h('div.line', Array.from({ length: n + 1 }, (_, i) => h('span.tick', { style: { left: i * step / span * 100 + '%' } }, n <= 12 || i % Math.ceil(n / 10) === 0 ? h('small', fmt(+(min + i * step).toFixed(6))) : null)), ev))),
+      fill(root, h('div.scroll', h('div.axis', { 'data-drop': 'axis', 'data-free': true, tabindex: 0, 'aria-label': 'Achse', style: { '--lanes': Math.max(2, ends.length) } }, h('div.line', Array.from({ length: n + 1 }, (_, i) => h('span.tick', { style: { left: i * step / span * 100 + '%' } }, n <= 12 || i % Math.ceil(n / 10) === 0 ? h('small', fmt(+(min + i * step).toFixed(6))) : null)), ev))),
         h('div.pool.dock', { 'data-drop': '', 'aria-label': 'Vorrat' }, order.filter(i => at[i] == null).map(i => mk(i)), placed.length === order.length && h('p.empty', 'Alle Karten sind eingetragen. Zum Verschieben ziehen oder Pfeiltasten benutzen.')));
       root.querySelector('.scroll').scrollLeft = keep; };
     dnd(root, ctx, (id, key, ev) => { delete marks[id]; if (!key) delete at[id]; else { const r = root.querySelector('.line').getBoundingClientRect(); at[id] = round(ev && ev.clientX ? min + (ev.clientX - r.left) / r.width * span : (min + max) / 2); } draw(); });
-    ctx.check(() => { let ok = 0; order.forEach(id => { if (at[id] == null) return; marks[id] = Math.abs(at[id] - d.items[+id.slice(1)].v) <= (d.tol || 0) + 1e-9; if (marks[id]) ok++; }); draw(); return { ok, total: order.length }; });
+    ctx.check(() => { let ok = 0; order.forEach(id => { if (at[id] == null) return; marks[id] = Math.abs(at[id] - d.items[+id.slice(1)].v) <= (d.tol || 0) + 1e-9; if (marks[id]) ok++; }); draw(); const set = order.filter(id => at[id] != null).length; return { ok, total: order.length, bad: set - ok, open: order.length - set }; });
     draw();
   } });
 
@@ -94,7 +94,7 @@ addType('order', { name: 'Reihenfolge', group: 'ordnen', desc: 'Karten in die ri
     const draw = () => fill(root, h('ol.sort', o.map((c, i) => { const id = 'o' + c, m = marks && markCls(marks[i]);
       return h('li', { class: m || '' }, h('span.no', String(i + 1)), card(cards[c], id, { 'data-drop': id }), h('span.updown', h('button.btn.mini', { type: 'button', disabled: !i, 'aria-label': 'Nach oben', onclick: () => move(i, i - 1) }, '▲'), h('button.btn.mini', { type: 'button', disabled: i === o.length - 1, 'aria-label': 'Nach unten', onclick: () => move(i, i + 1) }, '▼'))); })));
     dnd(root, ctx, (a, b) => { if (b) move(o.indexOf(+a.slice(1)), o.indexOf(+b.slice(1))); });
-    ctx.check(() => { marks = o.map((c, i) => itemKey(cards[c]) === itemKey(cards[i])); draw(); return { ok: marks.filter(Boolean).length, total: o.length }; });
+    ctx.check(() => { marks = o.map((c, i) => itemKey(cards[c]) === itemKey(cards[i])); draw(); const ok = marks.filter(Boolean).length; return { ok, total: o.length, bad: o.length - ok }; });
     draw();
   } });
 
