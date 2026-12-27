@@ -15,7 +15,7 @@ const measure = p => p.evaluate(() => {
   const box = ctl.map(e => [e, (e.matches('input[type=checkbox],input[type=radio]') ? e.closest('label') || e : e).getBoundingClientRect()]);
   for (const [e, r] of box) {
     if (!clips(e) && (r.right > W + 1 || r.left < -1)) out.push(`${name(e)} ragt aus dem Bild`);
-    if (!e.disabled && !(e.tagName === 'A' && getComputedStyle(e).display === 'inline') && !e.closest('.cw') && Math.min(r.width, r.height) < 23.5) out.push(`${name(e)} ist nur ${Math.round(r.width)}×${Math.round(r.height)} px groß`);
+    if (!e.disabled && !(e.tagName === 'A' && getComputedStyle(e).display === 'inline') && Math.min(r.width, r.height) < 23.5) out.push(`${name(e)} ist nur ${Math.round(r.width)}×${Math.round(r.height)} px groß`);
   }
   return [...new Set(out)].slice(0, 8);
 });
