@@ -8,6 +8,7 @@ function mountPlayer(box, app, opt = {}) {
   const start = () => {
     const held = box.contains(document.activeElement); ac?.abort(); stopSound(); ac = new AbortController(); const mine = ++round;
     const type = TYPES[app.type], stage = h('div.stage', { class: 't-' + app.type }), result = h('div.result', { role: 'status', 'aria-live': 'polite' }), actions = h('div.actions');
+    const reopen = () => box.classList.remove('solved'); reopen();
     const ctx = {
       signal: ac.signal,
       on: (t, ev, f, o) => t.addEventListener(ev, f, { signal: ctx.signal, ...o }),
@@ -23,14 +24,16 @@ function mountPlayer(box, app, opt = {}) {
       kept: k => notes[k], keep: (k, v) => { notes[k] = v; save(); },
       /** Textfeld, dessen Inhalt in diesem Browser erhalten bleibt. */
       writer: (k, props) => { const t = h('textarea.in', { ...props, value: notes[k] || '' }); t.addEventListener('input', () => { notes[k] = t.value; save(); }); return t; },
-      clear: () => { if (result.firstChild) fill(result); },
+      clear: () => { stage.classList.remove('judged'); reopen(); if (result.firstChild) fill(result); },
       done: r => {
         if (mine !== round) return; const all = r.ok >= r.total, n = Math.max(1, r.total);
         const bar = h('div.score', { 'aria-hidden': 'true' }); for (let i = 0; i < Math.min(n, 40); i++) bar.append(h('i', { class: i < Math.round(r.ok / n * Math.min(n, 40)) ? 'hit' : '', style: { '--i': i } }));
         fill(result, bar, h('p', h('strong', r.text || (all ? app.success || 'Alles richtig!' : `${r.ok} von ${r.total} richtig.`)), !all && !r.text ? ' ' + whatNext(r) : ''),
-          r.end && h('button.btn', { type: 'button', onclick: start }, 'Noch einmal spielen'));
+          r.end ? h('button.btn', { type: 'button', onclick: start }, 'Noch einmal spielen') : all && !type.keeps && h('button.btn', { type: 'button', onclick: start }, 'Noch einmal üben'));
+        /* Gelöst: „Lösung prüfen“ ist nicht mehr der nächste Schritt und tritt zurück, bis wieder etwas geändert wird. */
+        stage.classList.add('judged'); box.classList.toggle('solved', all);
         result.className = 'result on ' + (all ? 'good' : !r.text && r.bad === 0 ? 'open' : 'part'); if (all || r.end) opt.onDone?.(r);
-        result.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        result.scrollIntoView({ block: 'nearest', behavior: isCalm() ? 'auto' : 'smooth' });
       },
     };
     const hint = app.hint && h('p.hint', { hidden: true }, app.hint);
@@ -44,6 +47,9 @@ function mountPlayer(box, app, opt = {}) {
     box.classList.add('player'); box.classList.toggle('inner', !!opt.inner);
     fill(box, h('div.p-head', h(opt.h || 'h1', app.title), app.task && h('p', app.task)), stage, result, hint, actions);
     try { type.play(stage, clone(app.data), ctx); } catch (e) { console.error(e); fill(stage, h('p.empty', 'Diese Übung ist unvollständig. Öffne sie im Editor und ergänze die fehlenden Angaben.')); }
+    ctx.on(stage, 'input', reopen);
+    /* Antippen statt Ziehen sieht man den Karten nicht an. Der Hinweis steht so lange da, bis jemand eine Karte gelegt hat, und fehlt dann ab der nächsten Übung. So verrutscht beim Ablegen nichts. */
+    if (!cardsKnown && stage.querySelector('.card[data-drag]') && !opt.edit && !type.info) stage.before(h('p.note', 'Karten kannst du ziehen. Oder du tippst erst die Karte an und dann das Ziel.'));
     if (held && document.activeElement === document.body) { stage.tabIndex = -1; stage.focus({ preventScroll: true }); }
   };
   start();
@@ -68,6 +74,7 @@ function showMarks(stage) {
 }
 
 /** Karten ziehen oder antippen: erst Karte, dann Ziel. Funktioniert auch mit Tastatur. */
+let cardsKnown = false;
 function dnd(root, ctx, onDrop) {
   let sel = null, drag = null, block = false;
   const skip = t => t.closest('.mini, input, select, iframe');
@@ -76,7 +83,7 @@ function dnd(root, ctx, onDrop) {
     /* Als Ziel gilt alles, wo Ablegen etwas ändert: nicht die Karte selbst und nicht das Feld, in dem sie schon liegt. */
     const el = id != null && root.querySelector(`[data-drag="${id}"]`), home = el && el.parentElement.closest('[data-drop]');
     root.querySelectorAll('[data-drop]').forEach(z => z.classList.toggle('target', !!el && z !== el && (z !== home || z.dataset.free != null) && !(z.matches('.pair .card')))); };
-  const drop = (id, key, ev) => { mark(null); ctx.clear(); onDrop(id, key, ev); root.querySelector(`[data-drag="${id}"]`)?.focus({ preventScroll: true }); };
+  const drop = (id, key, ev, from) => { mark(null); cardsKnown = true; glide(root, () => { ctx.clear(); onDrop(id, key, ev); }, { moved: id, from }); root.querySelector(`[data-drag="${id}"]`)?.focus({ preventScroll: true }); };
   ctx.on(root, 'pointerdown', e => { if (e.button || skip(e.target)) return; const el = e.target.closest('[data-drag]'); if (el && el.dataset.locked == null) drag = { el, id: el.dataset.drag, x: e.clientX, y: e.clientY }; });
   ctx.on(window, 'pointermove', e => {
     if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -84,7 +91,7 @@ function dnd(root, ctx, onDrop) {
     if (drag.ghost) { drag.ghost.style.translate = `${dx}px ${dy}px`; root.querySelectorAll('.over').forEach(x => x.classList.remove('over')); target(e)?.classList.add('over'); }
   });
   const target = e => { const t = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-drop]'); return t && root.contains(t) && t !== drag?.el ? t : null; };
-  const end = e => { if (!drag) return; const d = drag; if (d.ghost) { const t = e.type === 'pointerup' && target(e); d.ghost.remove(); d.el.classList.remove('lifted'); root.querySelectorAll('.over').forEach(x => x.classList.remove('over')); block = true; setTimeout(() => block = false, 0); if (t) drop(d.id, t.dataset.drop, e); } drag = null; };
+  const end = e => { if (!drag) return; const d = drag; if (d.ghost) { const t = e.type === 'pointerup' && target(e), at = d.ghost.getBoundingClientRect(); d.ghost.remove(); d.el.classList.remove('lifted'); root.querySelectorAll('.over').forEach(x => x.classList.remove('over')); block = true; setTimeout(() => block = false, 0); if (t) drop(d.id, t.dataset.drop, e, at); else glide(root, () => { }, { moved: d.id, from: at }); } drag = null; };
   ctx.on(window, 'pointerup', end); ctx.on(window, 'pointercancel', end); ctx.signal.addEventListener('abort', () => drag?.ghost?.remove());
   ctx.on(root, 'click', e => {
     if (block || skip(e.target)) return; const el = e.target.closest('[data-drag]'), dz = e.target.closest('[data-drop]');
