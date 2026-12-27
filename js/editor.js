@@ -25,6 +25,7 @@ const validate = (fields, d) => problems(fields, d)[0]?.text || '';
 function problems(fields, d, raw, where = '', path = []) {
   const out = [];
   for (const f of fields) { const v = d[f.k], add = (msg, check) => out.push({ text: where + msg, msg, path: [...path, f.k], check }), name = `„${f.label.replace(/ \(freiwillig\)/, '')}“`;
+    const extra = raw && editorProblem(f, v, raw[f.k], d, name); if (extra) { add(extra); continue; }
     if (f.req && (f.type === 'item' ? !hasItem(v) : f.type === 'num' ? v == null : !squash(v))) { add(`Fülle das Feld ${name} aus.`); continue; }
     if (f.type === 'table') { if (v.length < f.minRows || (v[0]?.length || 0) < f.minCols) { add(`Die Tabelle braucht mindestens ${f.minRows} Zeilen und ${f.minCols} Spalten mit Inhalt.`); continue; } const body = v.slice(1).flat(); if (f.gaps ? !body.some(c => /^\[.+\]$/.test(c)) : !v.slice(1).some(r => r.slice(1).some(Boolean))) { add(f.gaps ? 'Setze mindestens ein Feld in eckige Klammern, damit es ausgefüllt werden muss.' : 'Fülle mindestens ein Feld rechts der ersten Spalte aus.'); continue; } }
     if (f.min && v.length < f.min) add(`${name} braucht mindestens ${f.min} ${f.min === 1 ? 'Eintrag' : 'Einträge'}.`);
@@ -33,6 +34,22 @@ function problems(fields, d, raw, where = '', path = []) {
       v.forEach((r, i) => { const n = at ? at[i] : i; out.push(...problems(f.fields, r, rows?.[n], `${where}${f.label.replace(/ \(freiwillig\)/, '')}, Nr. ${n + 1}: `, [...path, f.k, n])); }); }
     if (f.k === 'max' && d.min != null && d.max != null && d.max <= d.min) add('Das Ende muss größer sein als der Anfang.'); }
   return out;
+}
+/** Zusätzliche Prüfungen nur im Editor. In validate dürfen sie nicht stehen, sonst ließen sich ältere Links und gespeicherte Übungen nicht mehr öffnen.
+    Felder nennen dafür need (Zahl nötig), lo, hi, int (Zahlenbereich) oder guard (eigene Prüfung wie check). */
+function editorProblem(f, v, raw, d, name) {
+  if (f.type === 'num') {
+    if (Number.isNaN(raw)) return `${name} braucht eine Zahl.`;
+    if (v == null) return f.need ? `Trage bei ${name} eine Zahl ein.` : '';
+    const n = x => x.toLocaleString('de-DE'); if (f.int && !Number.isInteger(v)) return `${name} braucht eine ganze Zahl.`;
+    if (v < f.lo || v > f.hi) return f.hi == null ? `${name} darf nicht kleiner als ${n(f.lo)} sein.` : `${name} muss zwischen ${n(f.lo)} und ${n(f.hi)} liegen.`;
+  }
+  if (f.type === 'image' && squash(raw) && !v) return 'Die Bildadresse muss mit https:// beginnen.';
+  if (f.type === 'av' && squash(v) && !ytId(v) && !audioUrl(v) && !safeUrl(v, 'video')) return 'Die Adresse muss mit https:// beginnen.';
+  if (f.type === 'av' && f.kinds && /^data:video/i.test(v)) return 'Hier passt nur eine Tonaufnahme, kein Video.';
+  if ((f.type === 'list' || f.type === 'points') && raw?.length > 300) return `${name} darf höchstens 300 Einträge haben. Teile den Inhalt auf mehrere Übungen auf.`;
+  if (f.type === 'table' && (raw?.length > 60 || raw?.[0]?.length > 20)) return 'Die Tabelle darf höchstens 60 Zeilen und 20 Spalten haben.';
+  return f.guard?.(v, d) || '';
 }
 const blankRow = fs => { const o = {}; for (const f of fs) o[f.k] = f.def ?? (f.type === 'list' ? Array.from({ length: Math.max(f.min || 0, 1) }, () => blankRow(f.fields)) : f.type === 'points' ? [] : f.type === 'table' ? Array.from({ length: 4 }, () => ['', '', '']) : f.type === 'bool' ? false : f.type === 'num' ? null : ''); return o; };
 const blankData = fs => { const o = blankRow(fs); for (const f of fs) if (f.type === 'list') o[f.k] = Array.from({ length: f.min ? Math.max(f.min, 3) : 0 }, () => blankRow(f.fields)); return o; };
@@ -55,7 +72,7 @@ function buildField(f, obj, root, changed, redraw) {
   const wrap = (...k) => h('div.field', { class: 'f-' + f.type }, ...k);
   switch (f.type) {
     case 'text': return wrap(lab, h('input.in', { ...base, type: 'text', value: v ?? '', oninput: e => set(e.target.value) }), help);
-    case 'num': return wrap(lab, h('input.in', { ...base, type: 'number', step: 'any', value: v ?? '', oninput: e => set(e.target.value === '' ? null : +e.target.value) }), help);
+    case 'num': return wrap(lab, h('input.in', { ...base, type: 'number', step: 'any', value: v ?? '', oninput: e => set(e.target.validity.badInput ? NaN : e.target.value === '' ? null : +e.target.value) }), help);
     case 'area': return wrap(lab, h('textarea.in', { ...base, rows: f.rows || 5, value: v ?? '', oninput: e => set(e.target.value) }), help);
     case 'bool': return wrap(h('label.checkbox', h('input', { type: 'checkbox', checked: !!v, onchange: e => set(e.target.checked) }), f.label), help);
     case 'select': return wrap(lab, h('select.in', { ...base, onchange: e => set(e.target.value) }, f.options.map(([a, b]) => h('option', { value: a, selected: a === v }, b))), help);
@@ -65,7 +82,7 @@ function buildField(f, obj, root, changed, redraw) {
     case 'ref': { const s = h('select.in', { ...base, onchange: e => set(e.target.value) }), draw = () => { const cur = obj[f.k] || '', names = [...new Set((root[f.list] || []).map(r => squash(r[f.key])).filter(Boolean))]; if (cur && !names.includes(cur)) names.push(cur); fill(s, h('option', { value: '' }, f.none || 'Bitte wählen'), names.map(n => h('option', { value: n, selected: n === cur }, n))); }; s.addEventListener('focus', draw); s.addEventListener('pointerdown', () => document.activeElement !== s && draw()); draw(); return wrap(lab, s, help); }
     case 'app': { const list = allApps().filter(a => !TYPES[a.type].container), cur = v, s = h('select.in', { ...base, onchange: e => { if (e.target.value === '*') return set(cur); const a = findApp(e.target.value); set(a ? clone(slim(a)) : null); } }, h('option', { value: '' }, f.req ? 'Bitte wählen' : 'Keine Übung'), cur && h('option', { value: '*', selected: true }, `${cur.title} (eingebettet)`), list.map(a => h('option', { value: a.id }, `${a.title} (${TYPES[a.type].name})`))); return wrap(lab, s, h('small.help', 'Eigene Übungen legst du vorher an. Eingebettet wird eine Kopie. Spätere Änderungen am Original wirken sich hier nicht aus.')); }
     case 'image': { const box = h('div'); const draw = () => { const cur = obj[f.k]; fill(box, safeUrl(cur, 'image') && h('img.thumb', { src: safeUrl(cur, 'image'), alt: 'Vorschau' }), h('div.row', fileBtn(cur ? 'Anderes Bild wählen' : 'Bild hochladen', 'image/*', x => readImage(x, f.big ? 4096 : 1400), x => { set(x); draw(); redraw(); }), h('input.in', { id, type: 'url', placeholder: 'oder Bildadresse (https://…)', value: /^data:/.test(cur) ? '' : cur || '', onchange: e => { set(e.target.value.trim()); draw(); redraw(); } }))); }; draw(); return wrap(lab, box, help); }
-    case 'av': { const inp = h('input.in', { ...base, type: 'text', value: /^data:/.test(v) ? 'Eigene Datei' : v || '', oninput: e => set(e.target.value.trim()) }); return wrap(lab, h('div.row', inp, fileBtn('Datei hochladen', 'audio/*,video/*', x => readAV(x, ['audio', 'video']), x => { set(x); inp.value = 'Eigene Datei'; })), help); }
+    case 'av': { const inp = h('input.in', { ...base, type: 'text', value: /^data:/.test(v) ? 'Eigene Datei' : v || '', oninput: e => set(e.target.value.trim()) }); return wrap(lab, h('div.row', inp, fileBtn('Datei hochladen', (f.kinds || ['audio', 'video']).map(k => k + '/*').join(), x => readAV(x, f.kinds || ['audio', 'video']), x => { set(x); inp.value = 'Eigene Datei'; })), help); }
     case 'list': return listUI(f, obj, root, changed);
     case 'points': return pointsUI(f, obj, root, changed);
     case 'table': return tableUI(f, obj, changed, help);
@@ -84,9 +101,9 @@ function itemUI(f, obj, id, changed) {
 }
 function rowsUI(fields, row, root, changed) { const uis = fields.map(x => fieldUI(x, row, root, changed, () => uis.forEach(u => u.redraw?.()))); return uis; }
 function listUI(f, obj, root, changed) {
-  const box = h('div.list'), list = () => obj[f.k] ??= [];
+  const box = h('div.list'), list = () => obj[f.k] ??= [], tools = i => box.querySelectorAll(':scope > .entry')[i]?.querySelectorAll(':scope > .entry-tools button');
   const draw = focus => { fill(box, list().map((r, i) => h('div.entry', { role: 'group', 'aria-label': `${f.label}, Nr. ${i + 1}` }, h('div.entry-fields', { class: 'n' + f.fields.length }, rowsUI(f.fields, r, root, changed)),
-      h('div.entry-tools', h('button.btn.mini', { type: 'button', disabled: !i, 'aria-label': `Nr. ${i + 1} nach oben`, onclick: () => { list().splice(i - 1, 0, list().splice(i, 1)[0]); changed(); draw(); } }, '▲'), h('button.btn.mini', { type: 'button', 'aria-label': `Nr. ${i + 1} löschen`, onclick: () => { list().splice(i, 1); changed(); draw(); } }, 'Löschen')))),
+      h('div.entry-tools', h('button.btn.mini', { type: 'button', disabled: !i, 'aria-label': `Nr. ${i + 1} nach oben`, onclick: () => { list().splice(i - 1, 0, list().splice(i, 1)[0]); changed(); draw(); const t = tools(i - 1); (t[0].disabled ? t[1] : t[0]).focus({ preventScroll: true }); } }, '▲'), h('button.btn.mini', { type: 'button', 'aria-label': `Nr. ${i + 1} löschen`, onclick: () => { list().splice(i, 1); changed(); draw(); (tools(Math.min(i, list().length - 1))?.[1] || box.querySelector(':scope > .add')).focus({ preventScroll: true }); } }, 'Löschen')))),
     h('button.btn.add', { type: 'button', onclick: () => { list().push(blankRow(f.fields)); changed(); draw(true); } }, f.add)); if (focus) box.querySelectorAll(':scope > .entry')[list().length - 1]?.querySelector('input,textarea')?.focus(); };
   draw(); return h('fieldset.field.f-list', h('legend', f.label), f.help && h('small.help', f.help), box);
 }
@@ -152,7 +169,7 @@ function editorView(main, app, isNew, draftKey = isNew ? 'neu/' + app.type : app
   const preview = () => { player?.stop(); const s = snapshot(); if (told) showProblems(allProblems(s)); prev.className = ''; if (s.list.length) return fill(prev, h('p.empty', s.list[0].text)); player = mountPlayer(prev, { ...s.app, title: app.title || 'Ohne Titel' }, { h: 'h2', edit: true }); };
   const changed = () => { dirty = true; msg.textContent = ''; clearTimeout(timer); timer = setTimeout(preview, 700); clearTimeout(draftTimer); draftTimer = setTimeout(keepDraft, 700); };
   const save = async e => { e.preventDefault(); const s = snapshot(), list = allProblems(s); told = list.length > 0; showProblems(list); if (told) { const c = list.find(p => p.control)?.control; c?.focus({ preventScroll: true }); c?.scrollIntoView({ block: 'center' }); return; }
-    const now = Date.now(), rec = { ...slim(s.app), id: app.id || uid(), created: app.created || now, updated: now }; try { await Store.put('apps', rec.id, rec); } catch (x) { console.error(x); msg.textContent = 'Speichern hat nicht geklappt. Vielleicht ist der Browserspeicher voll oder im privaten Modus gesperrt.'; return; } await dropDraft(); dirty = false; toast('Gespeichert'); location.hash = '#/app/' + rec.id; };
+    const now = Date.now(), rec = { ...slim(s.app), id: app.id || uid(), created: app.created || now, updated: now }; try { await Store.put('apps', rec.id, rec); } catch (x) { console.error(x); msg.textContent = 'Speichern hat nicht geklappt. Vielleicht ist der Browserspeicher voll oder im privaten Modus gesperrt.'; return; } await dropDraft(); dirty = false; toast(Store.broken ? NOT_KEPT : 'Gespeichert'); location.hash = '#/app/' + rec.id; };
   const meta = [{ k: 'title', type: 'text', label: 'Titel' }, { k: 'task', type: 'area', rows: 2, label: 'Aufgabenstellung' }], more = [{ k: 'subject', type: 'select', label: 'Fach', def: '', options: [['', 'Ohne Fach'], ...SUBJECTS.map(s => [s, s])] }, { k: 'level', type: 'select', label: 'Stufe', def: '', options: [['', 'Alle Stufen'], ...LEVELS.map(s => [s, s])] }, { k: 'hint', type: 'text', label: 'Tipp (freiwillig)' }, { k: 'success', type: 'text', label: 'Rückmeldung bei richtiger Lösung', help: 'Ohne Eingabe erscheint „Alles richtig!“' }];
   let uis = []; const redraw = () => uis.forEach(u => u.redraw?.());
   uis = type.fields.map(f => fieldUI(f, app.data, app.data, changed, redraw));
