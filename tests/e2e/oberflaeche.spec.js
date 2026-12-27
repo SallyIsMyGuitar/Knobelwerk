@@ -30,3 +30,7 @@ test('Weniger Bewegung: Karten springen direkt an ihren Platz', async ({ app: p 
 test('Handy: Der Vorrat bleibt beim Sortieren in Reichweite', async ({ app: p }, info) => {
   test.skip(info.project.name !== 'chromium', 'Eine Breite in einem Browser genügt'); await p.setViewportSize({ width: 390, height: 664 }); await p.go('#/app/beispiel-groups'); await expect(p.locator('.dock')).toBeInViewport({ ratio: .9 });
 });
+test('Regression: Schnelles Eintragen auf dem Zahlenstrahl geht nicht daneben, weil eine Karte noch gleitet', async ({ app: p }) => {
+  await p.go('#/app/beispiel-timeline'); await p.hit(p.locator('.dock .card').first());
+  const grown = await p.evaluate(() => { document.querySelector('.axis').click(); const s = document.querySelector('.stage .scroll'); return s.scrollHeight - s.clientHeight; }); expect(grown).toBe(0); await expect(p.locator('.stem .card')).toHaveCount(1);
+});

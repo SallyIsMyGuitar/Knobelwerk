@@ -38,12 +38,15 @@ function glide(root, change, { key = 'data-drag', moved, from } = {}) {
   const all = () => root.querySelectorAll(`[${key}]`), was = new Map([...all()].map(el => [el.getAttribute(key), el.getBoundingClientRect()]));
   change();
   /* Erst alles messen, dann alles bewegen: So rechnet der Browser das Layout nur einmal neu. */
-  [...all()].map(el => { const id = el.getAttribute(key), own = id === String(moved), a = (own && from) || was.get(id), b = el.getBoundingClientRect(); return a && b.width && [el, a.left - b.left, a.top - b.top, own]; })
+  [...all()].map(el => { const id = el.getAttribute(key), own = id === String(moved), a = (own && from) || was.get(id), b = el.getBoundingClientRect(); return a && b.width && [el, a.left - b.left, a.top - b.top, own, b, el.closest('.scroll')?.getBoundingClientRect()]; })
     .filter(m => m && Math.hypot(m[1], m[2]) > 2)
-    .forEach(([el, x, y, own]) => {
+    .forEach(([el, x, y, own, r, box]) => {
+      /* Käme die Karte von außerhalb in einen scrollbaren Bereich, würde sie dort abgeschnitten und der Bereich kurz höher. Sie setzt sich dann nur kurz ab. */
+      if (box && (r.top + y < box.top || r.bottom + y > box.bottom)) y = -8, x = 0;
       if (!own && Math.abs(x) > 160 && Math.abs(y) > 20) return el.animate([{ opacity: .2 }, { opacity: 1 }], { duration: 160 });
       el.animate([{ transform: `translate(${x}px,${y}px)` }, { transform: 'translate(0,0)' }], { duration: 240, easing: 'cubic-bezier(.16,1,.3,1)', composite: 'add' });
-      if (own) el.animate([{ zIndex: 4 }, { zIndex: 4 }], 240);
+      /* Unterwegs darf sie keine Tipper abfangen, die dem Ziel darunter gelten. */
+      if (own) { const top = { zIndex: 4, pointerEvents: 'none' }; el.animate([top, top], 240); }
     });
 }
 /** Kurze Meldung, auf Wunsch mit einem Knopf {label, run}, zum Beispiel „Rückgängig“. Im Vollbild und bei offenem Dialog liegt nur dessen Inhalt oben, deshalb zieht sie dorthin um. */
