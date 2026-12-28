@@ -1,9 +1,9 @@
 'use strict';
-/* Darstellung auf sieben Breiten und Barrierefreiheit nach WCAG 2.2 AA (automatisch prüfbarer Teil). */
+/* Darstellung auf acht Breiten und Barrierefreiheit nach WCAG 2.2 AA (automatisch prüfbarer Teil). */
 const AxeBuilder = require('@axe-core/playwright').default;
 const { test, expect } = require('./hilfe/basis');
 const { IDS, SAMPLE_COLS } = require('./hilfe/register');
-const WIDTHS = [320, 375, 390, 768, 1024, 1280, 1920], PAGES = ['#/', '#/entdecken', '#/neu', '#/sammlungen', '#/sammlung-neu', '#/sammlung/' + SAMPLE_COLS[0].id, '#/meine', '#/hilfe'];
+const WIDTHS = [320, 375, 390, 768, 1024, 1280, 1440, 1920], PAGES = ['#/', '#/entdecken', '#/neu', '#/sammlungen', '#/sammlung-neu', '#/sammlung/' + SAMPLE_COLS[0].id, '#/meine', '#/hilfe'];
 const desktop = info => test.skip(!['chromium', 'firefox', 'webkit'].includes(info.project.name), 'Breiten werden in den Desktop-Browsern durchgemessen');
 
 /** Misst im Browser: Überbreite der Seite, abgeschnittene Bedienelemente, zu kleine Ziele (WCAG 2.5.8: 24 px, oder genug Abstand). */

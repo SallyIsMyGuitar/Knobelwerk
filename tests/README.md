@@ -28,7 +28,8 @@ npx playwright test --project=chromium --headed -g "Regression"
 | `e2e/speicher.spec.js` | IndexedDB, localStorage, Sicherung, Import, beschädigte Daten |
 | `e2e/editor.spec.js` | Pflichtfelder, Zahlengrenzen, Listen, Vorschau, Medien, ungespeicherte Änderungen |
 | `e2e/bedienung.spec.js` | Ziehen, Tastatur, Vollbild, Zufall, Sprache, Mikrofon, Aufräumen |
-| `e2e/darstellung.spec.js` | Sieben Breiten von 320 bis 1920 px, axe nach WCAG 2.2 AA, Kontraste, 200 % Schrift |
+| `e2e/regression.spec.js` | Bestätigte Fehler: Datenverlust, gleichnamige Übungen, Brüche, Punkte, Überbreite bei langen Inhalten |
+| `e2e/darstellung.spec.js` | Acht Breiten von 320 bis 1920 px, axe nach WCAG 2.2 AA, Kontraste, 200 % Schrift |
 | `e2e/hilfe/spielen.js` | Spielanleitung für jedes Werkzeug |
 | `e2e/hilfe/formular.js` | Füllt den Editor mit den Daten einer Übung |
 | `fixtures/alte-links.json` | Links, Sammlung und Sicherung aus der ersten Fassung der App |
@@ -44,7 +45,7 @@ Die Tests lesen die Werkzeuge aus `TYPES`. Ein neues Werkzeug fällt daher durch
 
 ## Alte Daten
 
-Geteilte Übungen erkennt die App an einem Schlüssel aus ihrem Inhalt. Neue Felder in vorhandenen Werkzeugen oder eine andere Ausgabe von `checkApp` ändern diesen Schlüssel, und der Lernstand geht verloren. Strengere Regeln gehören deshalb in `editorProblem` (`js/editor.js`). `sammlungen.spec.js` prüft das mit den Links aus `alte-links.json`.
+Geteilte Übungen erkennt die App an einem Schlüssel aus ihrem Inhalt. Neue Felder in vorhandenen Werkzeugen oder eine andere Ausgabe von `checkApp` ändern diesen Schlüssel, und der Lernstand geht verloren. Strengere Regeln gehören deshalb in `editorProblem` (`js/editor.js`). In geteilten Sammlungen kommen die Sammlung und die Nummer bei mehrfachem Inhalt dazu (`colKeys` in `js/core.js`). `sammlungen.spec.js` und `regression.spec.js` prüfen das mit den Links aus `alte-links.json`.
 
 ## GitHub Actions
 
