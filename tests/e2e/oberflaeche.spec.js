@@ -34,3 +34,9 @@ test('Regression: Schnelles Eintragen auf dem Zahlenstrahl geht nicht daneben, w
   await p.go('#/app/beispiel-timeline'); await p.hit(p.locator('.dock .card').first());
   const grown = await p.evaluate(() => { document.querySelector('.axis').click(); const s = document.querySelector('.stage .scroll'); return s.scrollHeight - s.clientHeight; }); expect(grown).toBe(0); await expect(p.locator('.stem .card')).toHaveCount(1);
 });
+test('Versionsnummer steht unten auf der Seite, lokal als „Entwicklung“, bei geteilten Übungen gar nicht', async ({ app: p }) => {
+  await p.go('#/'); await expect(p.locator('#foot .version')).toHaveText('Version Entwicklung');
+  await p.route(u => u.pathname === '/', async r => { const a = await r.fetch(); await r.fulfill({ response: a, body: (await a.text()).replace('name="version" content=""', 'name="version" content="2026.12.28-a"') }); });
+  await p.reload(); await expect(p.locator('#foot .version')).toHaveText('Version 2026.12.28-a');
+  await p.evaluate(() => chrome('/', true)); await expect(p.locator('#foot .version')).toHaveCount(0);
+});

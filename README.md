@@ -53,7 +53,9 @@ Es gibt nichts zu installieren und nichts zu bauen.
 - **Lokaler Server:** `python3 -m http.server 8431` im Ordner ausführen, dann http://localhost:8431 öffnen.
 - **Für andere:** Den Ordner auf einen Webserver mit HTTPS legen. Erst dann funktionieren Links, QR-Codes und Einbettungen auf anderen Geräten.
 
-Dieses Repository veröffentlicht den Branch `main` über GitHub Pages.
+Dieses Repository veröffentlicht den Branch `main` mit `.github/workflows/deploy.yml` über GitHub Pages (Settings → Pages → Source: GitHub Actions).
+
+Jeder Deploy bekommt eine Versionsnummer, sie steht im Fuß der Seite: `2026.12.28` für den ersten des Tages, danach `2026.12.28-a`, `2026.12.28-b` und so weiter. Ohne Deploy steht dort `Entwicklung`.
 
 ## Mitentwickeln
 
