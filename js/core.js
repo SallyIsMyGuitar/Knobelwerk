@@ -217,11 +217,31 @@ function hash(s) {
 }
 /** Kennung einer Übung. Ohne eigene id (geteilt oder eingebettet) entscheidet der gesamte Inhalt, nicht nur der Titel. */
 const appKey = a => a.id || 'geteilt-' + hash(JSON.stringify(slim(a)));
+/** Kennungen aller Übungen einer Sammlung. Eigene Übungen behalten ihre id. In geteilten Sammlungen zählen die Sammlung, der Inhalt und,
+    wenn dieselbe Übung mehrfach vorkommt, die wievielte sie ist. Ältere Links haben keine id der Sammlung, dort steht der ganze Inhalt dafür. */
+function colKeys(c, apps) {
+  const base = c.id || hash(JSON.stringify([c.title, c.desc, apps.map(slim)])), count = {};
+  return apps.map(a => { if (a.id) return a.id; const k = appKey(a); count[k] = (count[k] || 0) + 1; return 'geteilt-' + hash([base, k, count[k]].join('|')); });
+}
+/** Lernstand und Texte aus der Zeit, als geteilte Sammlungen nur den Inhalt der Übung als Kennung hatten. Die erste Sammlung mit dieser Übung übernimmt sie, danach gelten sie als vergeben. */
+const Old = {
+  slot: 'knobelwerk-altbestand',
+  now: () => [...new Set([...Object.keys(Store.done), ...Notes.keys().map(k => k.split('/')[0])])].filter(k => k.startsWith('geteilt-')),
+  list() { try { const v = JSON.parse(localStorage.getItem(this.slot)); return Array.isArray(v) ? v : []; } catch { return []; } },
+  set(v) { try { localStorage.setItem(this.slot, JSON.stringify([...new Set(v)])); } catch { } },
+  /** Beim ersten Start dieser Fassung festhalten, was schon da ist. */
+  init() { try { if (localStorage.getItem(this.slot) == null) this.set(this.now()); } catch { } },
+  async adopt(apps, keys) {
+    for (const [i, a] of apps.entries()) { const from = appKey(a), to = keys[i], left = this.list(); if (a.id || !left.includes(from)) continue; this.set(left.filter(k => k !== from));
+      for (const k of Notes.keys()) if (k === from || k.startsWith(from + '/')) { const t = to + k.slice(from.length); if (!Notes.keys().includes(t)) Notes.set(t, Notes.get(k)); }
+      if (Store.done[from] && !Store.done[to]) try { await Store.put('done', to, Store.done[from]); } catch (e) { console.warn(e); } }
+  },
+};
 /** Fremde Daten (Link oder Datei) auf bekannte Felder und Typen begrenzen. */
 function checkApp(a, inner) {
   if (inner && Object.hasOwn(TYPES, a?.type) && TYPES[a.type].container) throw Error('Lernwege lassen sich nicht ineinander einbetten');
   if (!a || !Object.hasOwn(TYPES, a.type) || typeof a.data !== 'object' || !a.data) throw Error('Unbekannte Übung');
-  const s = k => typeof a[k] === 'string' ? a[k].slice(0, 20000) : '';
+  const s = k => typeof a[k] === 'string' ? a[k] : '';
   const data = cleanData(TYPES[a.type].fields, a.data), err = validate(TYPES[a.type].fields, data);
   if (err) throw Error(err);
   return { type: a.type, title: s('title') || 'Ohne Titel', task: s('task'), subject: s('subject'), level: s('level'), success: s('success'), hint: s('hint'), data };

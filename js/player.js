@@ -3,7 +3,7 @@
 
 function mountPlayer(box, app, opt = {}) {
   let ac, round = 0, full = false;
-  const key = opt.edit ? null : (opt.parent ? opt.parent + '/' : '') + appKey(app); let notes = key ? Notes.get(key) : {};
+  const key = opt.edit ? null : opt.key || appKey(app); let notes = key ? Notes.get(key) : {};
   const save = () => { if (!key) return; const ok = Notes.set(key, notes); if (!ok && !full) toast('Der Browserspeicher ist voll. Was du jetzt eingibst, geht beim Neuladen verloren.'); full = !ok; };
   const start = () => {
     const held = box.contains(document.activeElement); ac?.abort(); stopSound(); ac = new AbortController(); const mine = ++round;
@@ -19,6 +19,8 @@ function mountPlayer(box, app, opt = {}) {
       /** Knopf „Lösung prüfen“. fn liefert {ok, total} und, wenn die Übung es weiß, bad (falsch und markiert) und open (noch leer). */
       check: (fn, label = 'Lösung prüfen') => { actions.prepend(h('button.btn.main', { type: 'button', onclick: () => ctx.done(fn()) }, label)); },
       edit: opt.edit, key,
+      /** Kennung einer eingebetteten Übung. Steckt dieselbe mehrfach in diesem Lernweg, bekommt jede weitere eine Nummer. */
+      subKey: a => { const k = appKey(a), n = inner.filter(x => appKey(x) === k).indexOf(a); return `${key}/${k}${n > 0 ? '~' + (n + 1) : ''}`; },
       /** Inhalt vollständig angesehen: zählt als erledigt, ohne Ergebnisanzeige. */
       seen: () => { if (mine === round) opt.onDone?.({ ok: 1, total: 1 }); },
       kept: k => notes[k], keep: (k, v) => { notes[k] = v; save(); },
@@ -46,7 +48,8 @@ function mountPlayer(box, app, opt = {}) {
     const marks = new MutationObserver(() => { showMarks(stage); keepFocus(); }); marks.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] }); ctx.signal.addEventListener('abort', () => marks.disconnect());
     box.classList.add('player'); box.classList.toggle('inner', !!opt.inner);
     fill(box, h('div.p-head', h(opt.h || 'h1', app.title), app.task && h('p', app.task)), stage, result, hint, actions);
-    try { type.play(stage, clone(app.data), ctx); } catch (e) { console.error(e); fill(stage, h('p.empty', 'Diese Übung ist unvollständig. Öffne sie im Editor und ergänze die fehlenden Angaben.')); }
+    const data = clone(app.data), inner = []; if (type.container) (function find(v) { if (!v || typeof v !== 'object') return; if (v.type && v.data) inner.push(v); else Object.values(v).forEach(find); })(data);
+    try { type.play(stage, data, ctx); } catch (e) { console.error(e); fill(stage, h('p.empty', 'Diese Übung ist unvollständig. Öffne sie im Editor und ergänze die fehlenden Angaben.')); }
     ctx.on(stage, 'input', reopen);
     /* Antippen statt Ziehen sieht man den Karten nicht an. Der Hinweis steht so lange da, bis jemand eine Karte gelegt hat, und fehlt dann ab der nächsten Übung. So verrutscht beim Ablegen nichts. */
     if (!cardsKnown && stage.querySelector('.card[data-drag]') && !opt.edit && !type.info) stage.before(h('p.note', 'Karten kannst du ziehen. Oder du tippst erst die Karte an und dann das Ziel.'));

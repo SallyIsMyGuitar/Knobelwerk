@@ -6,7 +6,7 @@ const wordCount = s => (String(s).match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/
 const LANGS = [['de-DE', 'Deutsch'], ['en-GB', 'Englisch'], ['fr-FR', 'Französisch'], ['es-ES', 'Spanisch'], ['it-IT', 'Italienisch'], ['tr-TR', 'Türkisch']];
 const lines = s => String(s || '').split('|').map(squash).filter(Boolean);
 /** Spielt eine eingebettete Übung innerhalb eines Lernwegs ab. */
-function sub(ctx, box, app, cb) { const p = mountPlayer(box, app, { h: 'h3', inner: true, edit: ctx.edit, parent: ctx.key, onDone: cb }); return { stop: ctx.cleanup(p.stop) }; }
+function sub(ctx, box, app, cb) { const p = mountPlayer(box, app, { h: 'h3', inner: true, edit: ctx.edit, key: ctx.edit ? null : ctx.subKey(app), onDone: cb }); return { stop: ctx.cleanup(p.stop) }; }
 
 addType('truefalse', { name: 'Richtig oder falsch', group: 'fragen', desc: 'Aussagen beurteilen und gleich die Erklärung lesen.', pic: '6,8,68,12,0 6,30,31,18,3,3 43,30,31,18,2,3',
   fields: [{ k: 'items', type: 'list', label: 'Aussagen', add: 'Aussage hinzufügen', min: 1, fields: [{ k: 'q', type: 'item', label: 'Aussage', req: true }, { k: 'ok', type: 'bool', label: 'Die Aussage ist richtig' }, { k: 'why', type: 'text', label: 'Erklärung (freiwillig)' }] }],

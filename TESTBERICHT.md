@@ -1,6 +1,6 @@
 # Testbericht
 
-Stand: 27. Dezember 2026, Ausgangspunkt Commit `1629339`.
+Stand: 28. Dezember 2026, zuletzt geprüft Commit `0a1a1c0`. Die Abschnitte ab „Gefundene und behobene Fehler“ beschreiben die erste Runde vom 27. Dezember, die Nachbesserungen stehen direkt darunter.
 
 ## Zusammenfassung
 
@@ -14,14 +14,14 @@ Was Automatik nicht beweisen kann, steht unter „Nicht durchführbare Tests“.
 
 | Lauf | Bestanden | Fehlgeschlagen | Ausgelassen |
 |---|---|---|---|
-| chromium | 480 | 0 | 0 |
-| firefox | 478 | 0 | 2 |
-| webkit | 477 | 0 | 3 |
-| android | 459 | 0 | 21 |
-| ipad | 457 | 0 | 23 |
-| iphone | 457 | 0 | 23 |
+| chromium | 535 | 0 | 0 |
+| firefox | 532 | 0 | 3 |
+| webkit | 531 | 0 | 4 |
+| android | 511 | 0 | 24 |
+| ipad | 509 | 0 | 26 |
+| iphone | 509 | 0 | 26 |
 
-Der Lauf ist unter [GitHub Actions (Commit `7088103`)](https://github.com/SallyIsMyGuitar/Knobelwerk/actions/runs/52038401922) einsehbar. Dazu kommen 20 schnelle Prüfungen in `tests/knobelwerk.test.js`, alle bestanden.
+Der Lauf ist unter [GitHub Actions (Commit `0a1a1c0`)](https://github.com/SallyIsMyGuitar/Knobelwerk/actions/runs/52340148874) einsehbar. Dazu kommen 20 schnelle Prüfungen in `tests/knobelwerk.test.js`, alle bestanden.
 
 | Profil | Umgebung |
 |---|---|
@@ -34,8 +34,9 @@ WebKit unter Linux steht Safari nahe, ist aber nicht Safari auf iPadOS.
 Ausgelassen wurden nur diese Prüfungen:
 
 - **Aufnahme und Lautstärke außerhalb von Chromium (Desktop):** Nur dort gibt es ein künstliches Mikrofon.
-- **Sieben Breiten, Editor nach axe und 200 % Schrift auf den Geräteprofilen:** Sie laufen in den drei Desktop-Browsern. Auf den Geräten wird stattdessen jede Beispielübung in der echten Gerätebreite gemessen.
+- **Acht Breiten, Editor nach axe und 200 % Schrift auf den Geräteprofilen:** Sie laufen in den drei Desktop-Browsern. Auf den Geräten wird stattdessen jede Beispielübung in der echten Gerätebreite gemessen.
 - **Unlesbare Zahl im Zahlenfeld in WebKit (Desktop, iPad, iPhone):** Dieser Browser nimmt die Eingabe gar nicht erst an.
+- **Vorrat beim Sortieren auf dem Handy:** Diese eine Breite wird nur in Chromium (Desktop) gemessen.
 - **Vollbild auf den Profilen ipad und iphone:** WebKit bietet die Funktion dort nicht an, die App blendet den Knopf aus.
 
 ## Alle 95 Werkzeuge
@@ -148,6 +149,25 @@ Stand der 95 Werkzeuge: ✅ 89, 🟡 6
 | 94 | Dialog | `dialog` | ✅ | 3 | 3 | 3 | 3 | 3 | 3 |  |
 | 95 | Legefläche | `table` | ✅ | 3 | 3 | 3 | 3 | 3 | 3 |  |
 
+## Nachbesserungen vom 28. Dezember
+
+| Bereich | Fehler und Ursache | Korrektur |
+|---|---|---|
+| Tabellen, Listen, Markierungen | `cleanData` kürzte auf 60 Zeilen, 20 Spalten und 300 Einträge, der Editor ließ mehr zu | `cleanData` kürzt nie. Die Knöpfe enden an denselben Grenzen und nennen den Grund. Zu Großes aus Dateien und Links bleibt vollständig, der Editor speichert es erst nach dem Aufteilen |
+| Listen | Halb ausgefüllte Einträge, etwa ein Punkt ohne Namen oder eine Tondatei ohne Text, verschwanden beim Speichern | Meldung am fehlenden Feld. Nur ganz leere Einträge entfallen |
+| Rechenbild, Legefläche, lange Texte | Bilder über 12 × 10 Felder wurden beim Bearbeiten beschnitten, ab dem 81. Teil fehlten Teile, Aufgabentexte endeten beim Teilen nach 20 000 Zeichen | Raster wächst mit, Meldung ab 81 Teilen, keine Kürzung mehr |
+| Geteilte Sammlungen | Die Kennung bestand nur aus dem Inhalt der Übung. Gleiche Übungen teilten sich Lernstand und Texte, auch über Sammlungen hinweg | Kennung aus Sammlung, Inhalt und Vorkommen (`colKeys`). Neue Links enthalten die Kennung der Sammlung. Alter Lernstand und alte Texte ziehen einmal um |
+| Lernwege | Dieselbe Übung zweimal im Lernbuch teilte sich die Eingaben | Jede weitere bekommt eine eigene Nummer |
+| Brüche färben | 1,5/3 mit 2 Feldern ließ sich speichern, die Meldung war allgemein | Prüfung je Feld mit konkreter Meldung und passendem Vorschlag. Nenner bis 48 |
+| Punkte eintragen | Leere Felder zählten als 0, Werte wurden gerundet und begrenzt | Nur ausdrücklich eingegebene ganze Zahlen auf den Achsen, mit Meldung. (0\|0) bleibt gültig |
+| Überbreite | Lange Wörter in Titel, Aufgabe und Inhalt verbreiterten die Seite | Wörter brechen um, Tabellen scrollen in ihrem Kasten. Kein globales `overflow-x: hidden` |
+
+Die Dauertests dafür stehen in `tests/e2e/regression.spec.js` (46 Tests). Mit dem alten Code schlagen 33 davon fehl.
+
+Verbleibend: Eigene Übungen behalten ihre id als Kennung. Liegt dieselbe eigene Übung in zwei eigenen Sammlungen, gilt ihr Lernstand in beiden. Ändert eine Lehrkraft den Inhalt einer Übung und teilt neu, beginnt der Lernstand dieser Übung im neuen Link von vorn. Ältere Links mit krummem, aber lösbarem Bruch bleiben spielbar.
+
+Geändert: `css/style.css`, `js/app.js`, `js/core.js`, `js/editor.js`, `js/player.js`, `js/types-lernen.js`, `js/types-mathe.js`, `js/types-spielen2.js`, `tests/README.md`, `tests/e2e/darstellung.spec.js`, `tests/e2e/regression.spec.js`.
+
 ## Gefundene und behobene Fehler
 
 ### Sammlungen, Links und Adressen
@@ -226,7 +246,7 @@ Zeitgeber und Listener werden beim Neustart und beim Wechsel der Übung entfernt
 
 ## Mobile Tests
 
-Alle Werkzeuge wurden auf den Profilen Pixel 7, iPad und iPhone 13 mit simulierten Berührungen gespielt. Außerdem wurden alle Beispiele und alle Editoren in Chromium, Firefox und WebKit bei 320, 375, 390, 768, 1024, 1280 und 1920 px vermessen: keine Überbreite, keine abgeschnittenen Bedienelemente, keine Ziele unter 24 px. Wortsuche, Kreuzworträtsel und Rechenbild liegen bei 320 px mit 24 bis 26 px knapp über dieser Grenze.
+Alle Werkzeuge wurden auf den Profilen Pixel 7, iPad und iPhone 13 mit simulierten Berührungen gespielt. Außerdem wurden alle Beispiele und alle Editoren in Chromium, Firefox und WebKit bei 320, 375, 390, 768, 1024, 1280, 1440 und 1920 px vermessen: keine Überbreite, keine abgeschnittenen Bedienelemente, keine Ziele unter 24 px. Wortsuche, Kreuzworträtsel und Rechenbild liegen bei 320 px mit 24 bis 26 px knapp über dieser Grenze.
 
 ## Offene Probleme
 
