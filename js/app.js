@@ -3,6 +3,8 @@
 const main = document.getElementById('main'); let leave = null, lastHash = location.hash, routeNo = 0;
 /** Adresse, Name, Kurzform für schmale Anzeigen */
 const NAV = [['#/entdecken', 'Übungen entdecken', 'Entdecken'], ['#/neu', 'Übung erstellen', 'Erstellen'], ['#/sammlungen', 'Sammlungen', 'Sammlungen'], ['#/meine', 'Meine Übungen', 'Meine']];
+/** Leer heißt: nicht über GitHub Pages veröffentlicht. */
+const VERSION = document.querySelector('meta[name=version]')?.content || 'Entwicklung';
 const logoMark = () => h('span.mark', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i'));
 const logo = () => h('a.logo', { href: '#/' }, logoMark(), 'Knobelwerk');
 const allApps = () => [...Object.values(Store.apps).sort((a, b) => b.updated - a.updated), ...SAMPLES];
@@ -13,7 +15,7 @@ function chrome(path, quiet) {
   document.body.classList.toggle('is-quiet', !!quiet);
   const isOn = u => path === u.slice(1) || path.startsWith(u.slice(1) + '/') || path.startsWith(u.slice(1) + '?');
   fill(document.getElementById('top'), h('header.top', h('div.wrap', quiet ? h('span.logo', logoMark(), 'Knobelwerk') : logo(), !quiet && h('nav', { 'aria-label': 'Hauptmenü' }, NAV.map(([u, t, s]) => h('a', { href: u, 'aria-current': isOn(u) ? 'page' : null }, h('span.long', t), h('span.short', { 'aria-hidden': 'true' }, s)))))));
-  fill(document.getElementById('foot'), h('footer.foot', h('div.wrap', h('p', quiet ? 'Knobelwerk kommt ohne Konto, Werbung und Tracking aus.' : 'Deine Übungen liegen nur in diesem Browser. Es gibt kein Konto, keine Werbung und kein Tracking.'), h('a', { href: '#/hilfe' }, 'Hilfe und Datenschutz'))));
+  fill(document.getElementById('foot'), h('footer.foot', h('div.wrap', h('p', quiet ? 'Knobelwerk kommt ohne Konto, Werbung und Tracking aus.' : 'Deine Übungen liegen nur in diesem Browser. Es gibt kein Konto, keine Werbung und kein Tracking.'), h('a', { href: '#/hilfe' }, 'Hilfe und Datenschutz'), !quiet && h('p.version', 'Version ', VERSION))));
 }
 const appRow = a => h('a.app-row', { href: '#/app/' + a.id }, pic(a.type), h('span.a-main', h('strong', a.title), h('span', a.task || TYPES[a.type].desc)), h('span.a-meta', h('span', TYPES[a.type].name), a.subject && h('span', a.subject), a.level && h('span', a.level)), Store.done[a.id] && h('span.a-done', 'Erledigt'));
 
