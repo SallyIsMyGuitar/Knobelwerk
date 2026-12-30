@@ -106,13 +106,14 @@ function colEditor(c) {
 }
 
 /* ---------- Meine Übungen ---------- */
-/** Texte aus einer Sicherung übernehmen. map ordnet alten Übungs-ids die neuen zu. Vorhandene Texte bleiben stehen. */
+/** Texte aus einer Sicherung übernehmen. map ordnet alten Übungs-ids die neuen zu. Vorhandene Texte bleiben stehen, Unbrauchbares fällt weg. */
 function importNotes(texts, map) {
   if (!Notes.valid(texts)) return 0;
   const have = new Set(Notes.keys()); let n = 0;
-  for (const [key, val] of Object.entries(texts)) {
+  for (const [key, raw] of Object.entries(texts)) {
     const [id, ...rest] = key.split('/'), to = Object.hasOwn(map, id) ? map[id] : /^(beispiel|geteilt)-/.test(id) ? id : null, k = to && [to, ...rest].join('/');
-    if (k && Notes.valid(val) && !have.has(k) && Notes.set(k, val)) n++;
+    if (!k || have.has(k)) continue; const val = cleanNotes(raw, rest.length ? null : findApp(to)?.type);
+    if (Object.keys(val).length && Notes.set(k, val)) n++;
   }
   return n;
 }
