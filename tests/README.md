@@ -29,6 +29,7 @@ npx playwright test --project=chromium --headed -g "Regression"
 | `e2e/editor.spec.js` | Pflichtfelder, Zahlengrenzen, Listen, Vorschau, Medien, ungespeicherte Änderungen |
 | `e2e/bedienung.spec.js` | Ziehen, Tastatur, Vollbild, Zufall, Sprache, Mikrofon, Aufräumen |
 | `e2e/regression.spec.js` | Bestätigte Fehler: Datenverlust, gleichnamige Übungen, Brüche, Punkte, Überbreite bei langen Inhalten |
+| `e2e/sicherheit.spec.js` | Fremde und beschädigte Eingaben: Import, localStorage, eingebettete Übungen, `h()`, dazu gültige alte Eingaben |
 | `e2e/darstellung.spec.js` | Acht Breiten von 320 bis 1920 px, axe nach WCAG 2.2 AA, Kontraste, 200 % Schrift |
 | `e2e/hilfe/spielen.js` | Spielanleitung für jedes Werkzeug |
 | `e2e/hilfe/formular.js` | Füllt den Editor mit den Daten einer Übung |
@@ -40,6 +41,8 @@ Jede Prüfung läuft in einem eigenen, leeren Browserprofil und scheitert, sobal
 ## Neues Werkzeug
 
 Die Tests lesen die Werkzeuge aus `TYPES`. Ein neues Werkzeug fällt daher durch, bis es drei Dinge hat: eine Beispielübung, einen Eintrag in `e2e/hilfe/spielen.js` und die neue Gesamtzahl in `werkzeuge.spec.js`.
+
+Merkt es sich Eingaben (`ctx.keep`, `ctx.writer`), nennt es in `keeps` zu jedem Schlüssel die Form, zum Beispiel `keeps: { 'p#': Keep.text }`. Die Raute steht für eine Nummer. Was nicht zur Form passt oder dort fehlt, verwirft die App beim Einlesen und beim Öffnen. Dazu gehört ein gültiges Beispiel in `GOOD` in `sicherheit.spec.js`.
 
 `spielen.js` kennt drei Arten: `check` hat den Knopf „Lösung prüfen“, `game` endet von selbst mit einem Ergebnis, `use` hat keine Lösung.
 

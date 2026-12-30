@@ -3,7 +3,7 @@
 
 function mountPlayer(box, app, opt = {}) {
   let ac, round = 0, full = false;
-  const key = opt.edit ? null : opt.key || appKey(app); let notes = key ? Notes.get(key) : {};
+  const key = opt.edit ? null : opt.key || appKey(app); let notes = key ? cleanNotes(Notes.get(key), app.type) : {};
   const save = () => { if (!key) return; const ok = Notes.set(key, notes); if (!ok && !full) toast('Der Browserspeicher ist voll. Was du jetzt eingibst, geht beim Neuladen verloren.'); full = !ok; };
   const start = () => {
     const held = box.contains(document.activeElement); ac?.abort(); stopSound(); ac = new AbortController(); const mine = ++round;
@@ -23,6 +23,7 @@ function mountPlayer(box, app, opt = {}) {
       subKey: a => { const k = appKey(a), n = inner.filter(x => appKey(x) === k).indexOf(a); return `${key}/${k}${n > 0 ? '~' + (n + 1) : ''}`; },
       /** Inhalt vollständig angesehen: zählt als erledigt, ohne Ergebnisanzeige. */
       seen: () => { if (mine === round) opt.onDone?.({ ok: 1, total: 1 }); },
+      /** Gespeicherte Eingaben, schon auf die Form aus keeps geprüft */
       kept: k => notes[k], keep: (k, v) => { notes[k] = v; save(); },
       /** Textfeld, dessen Inhalt in diesem Browser erhalten bleibt. */
       writer: (k, props) => { const t = h('textarea.in', { ...props, value: notes[k] || '' }); t.addEventListener('input', () => { notes[k] = t.value; save(); }); return t; },

@@ -3,7 +3,8 @@
 
 const ROD = {1:'#F4F1E8',2:'#D43D2B',3:'#8CC63F',4:'#8A4FA3',5:'#F5C518',6:'#1E7B4F',7:'#2B2F36',8:'#8A5A3C',9:'#2563B8',10:'#F08A24'};
 
-/** h('div.klasse', {attr}, ...kinder): Texte werden immer als Text eingesetzt, nie als HTML. */
+/** h('div.klasse', {attr}, ...kinder): Texte werden immer als Text eingesetzt, nie als HTML.
+    Attribute mit „on“ gibt es in keiner Schreibweise, sie binden nur Funktionen. So wird aus fremden Daten nie ausführbarer Code. */
 function h(sel, props, ...kids) {
   const [tag, ...cls] = sel.split('.');
   const el = document.createElement(tag || 'div');
@@ -11,7 +12,7 @@ function h(sel, props, ...kids) {
   if (props != null && (typeof props !== 'object' || props instanceof Node || Array.isArray(props))) { kids.unshift(props); props = null; }
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null || v === false) continue;
-    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    if (/^on/i.test(k)) { if (typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v); }
     else if (k === 'style' && typeof v === 'object') for (const [a, b] of Object.entries(v)) el.style.setProperty(a, b);
     else if (k === 'class') el.className += ' ' + v;
     else if (['value', 'checked', 'disabled', 'selected'].includes(k)) el[k] = v;
@@ -188,6 +189,29 @@ const Notes = {
   /** Löscht die Texte einer Übung und aller darin eingebetteten Übungen. */
   remove(key) { this.keys().filter(k => k === key || k.startsWith(key + '/')).forEach(k => localStorage.removeItem(this.pre + k)); },
 };
+/** Formen für gespeicherte Eingaben. Sie können aus fremden Dateien stammen, deshalb kommt nur durch, was die Übungen selbst schreiben.
+    Jede Form liefert den bereinigten Wert oder undefined, wenn er nicht zu gebrauchen ist. Werkzeuge nennen sie in keeps, je Schlüssel eine. */
+const Keep = {
+  text: v => typeof v === 'string' ? v : undefined,
+  /** Zahl zwischen lo und hi, sonst undefined */
+  num: (lo = -Infinity, hi = Infinity) => v => Number.isFinite(v) && v >= lo && v <= hi ? v : undefined,
+  int: v => Number.isInteger(v) && v >= 0 ? v : undefined,
+  /** Liste, in der Unbrauchbares wegfällt */
+  list: f => v => Array.isArray(v) ? v.map(x => f(x)).filter(x => x !== undefined) : undefined,
+  /** Liste mit festen Plätzen: Unbrauchbares wird durch none ersetzt, alle anderen behalten ihren Platz. */
+  slots: (f, none) => v => Array.isArray(v) ? v.map(x => f(x) ?? none) : undefined,
+  /** Punkt [x, y] */
+  point: (lo, hi) => { const f = Keep.num(lo, hi); return v => Array.isArray(v) && v.length === 2 && v.every(x => f(x) !== undefined) ? [...v] : undefined; },
+};
+/** Schlüssel ohne Nummern: p0_1 und p2_0 haben beide die Form p#_#. */
+const noteSlot = k => k.replace(/\d+/g, '#');
+/** Behält von gespeicherten Eingaben nur bekannte Schlüssel in der erwarteten Form. Ohne type, etwa bei Texten zu geteilten Übungen, genügt die Form irgendeines Werkzeugs. Beim Öffnen wird dann noch einmal genau geprüft. */
+function cleanNotes(notes, type) {
+  const out = {}, all = type ? [TYPES[type]] : Object.values(TYPES);
+  if (Notes.valid(notes)) for (const [k, v] of Object.entries(notes)) { const slot = noteSlot(k);
+    for (const t of all) { const val = t.keeps && Object.hasOwn(t.keeps, slot) ? t.keeps[slot](v) : undefined; if (val !== undefined) { out[k] = val; break; } } }
+  return out;
+}
 const findApp = id => Store.apps[id] || SAMPLES.find(a => a.id === id);
 const findCol = id => Store.cols[id] || SAMPLE_COLS.find(c => c.id === id);
 
